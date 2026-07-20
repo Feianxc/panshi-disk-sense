@@ -90,9 +90,20 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $tag = '${{ github.ref_name }}'
           $version = '${{ needs.build-windows.outputs.version }}'
+          $sourceExe = "release/盘识-v$version-windows-x64.exe"
+          $releaseExe = "release/Panshi-v$version-windows-x64.exe"
+          $releaseSha = "$releaseExe.sha256.txt"
+          Copy-Item -LiteralPath $sourceExe -Destination $releaseExe -Force
+          $hash = (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLine = "$hash  Panshi-v$version-windows-x64.exe"
+          [System.IO.File]::WriteAllText(
+            $releaseSha,
+            $checksumLine + [Environment]::NewLine,
+            [System.Text.UTF8Encoding]::new($false)
+          )
           $assets = @(
-            "release/盘识-v$version-windows-x64.exe",
-            "release/盘识-v$version-windows-x64.exe.sha256.txt"
+            "$releaseExe#盘识 v$version · Windows x64 单文件版",
+            "$releaseSha#盘识 v$version · SHA256 校验文件"
           )
           $notes = "packaging/release-notes-v$version.md"
           if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) {
