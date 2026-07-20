@@ -1,0 +1,107 @@
+name: Windows EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Resolve application version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (python -c "from backend.version import VERSION; print(VERSION)").Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid application version: $version"
+          }
+          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne "v$version") {
+            throw "Tag ${{ github.ref_name }} does not match application version v$version"
+          }
+          "PANSHI_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          python -m compileall -q backend tests
+          node --check frontend/app.js
+          python -m unittest discover -s tests -v
+
+      - name: Build EXE
+        shell: pwsh
+        run: ./build-exe.ps1
+
+      - name: Smoke-test packaged EXE
+        shell: pwsh
+        run: ./packaging/smoke-test-exe.ps1
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: panshi-v${{ env.PANSHI_VERSION }}-windows-x64
+          path: |
+            release/盘识-v${{ env.PANSHI_VERSION }}-windows-x64.exe
+            release/盘识-v${{ env.PANSHI_VERSION }}-windows-x64.exe.sha256.txt
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Download packaged EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: panshi-v${{ needs.build-windows.outputs.version }}-windows-x64
+          path: release
+
+      - name: Publish tagged release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = '${{ github.ref_name }}'
+          $version = '${{ needs.build-windows.outputs.version }}'
+          $assets = @(
+            "release/盘识-v$version-windows-x64.exe",
+            "release/盘识-v$version-windows-x64.exe.sha256.txt"
+          )
+          $notes = "packaging/release-notes-v$version.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) {
+            throw "Missing release notes: $notes"
+          }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          }
+          else {
+            gh release create $tag @assets --title "盘识 v$version" --notes-file $notes
+          }
