@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "user-example-business",
+      "basename_exact": ["示例业务"],
+      "inherit_to_descendants": true,
+      "label": "已确认的业务资料",
+      "category": "业务资料",
+      "owner": "用户",
+      "description": "用户明确确认的业务资料目录。",
+      "risk": "High",
+      "advice": "默认保留，只做项目级归档和人工复核。",
+      "confidence": 0.99,
+      "evidence": "用户自行添加并确认的规则。"
+    }
+  ]
+}

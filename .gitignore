@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+data/runtime/
+data/quarantine/
+test-results/
+build/
+dist/
+release/
+*.spec
+.venv/
+.idea/
+.vscode/

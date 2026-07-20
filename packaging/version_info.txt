@@ -1,0 +1,31 @@
+# UTF-8 version metadata consumed by PyInstaller.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=__VERSION_TUPLE__,
+    prodvers=__VERSION_TUPLE__,
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        u'080404b0',
+        [
+          StringStruct(u'CompanyName', u'Feianxc'),
+          StringStruct(u'FileDescription', u'盘识 - Windows 磁盘空间分析与中文目录解释工具'),
+          StringStruct(u'FileVersion', u'__VERSION__'),
+          StringStruct(u'InternalName', u'panshi'),
+          StringStruct(u'LegalCopyright', u'Copyright (c) 2026 Feianxc'),
+          StringStruct(u'OriginalFilename', u'盘识.exe'),
+          StringStruct(u'ProductName', u'盘识 Disk Sense'),
+          StringStruct(u'ProductVersion', u'__VERSION__')
+        ]
+      )
+    ]),
+    VarFileInfo([VarStruct(u'Translation', [2052, 1200])])
+  ]
+)

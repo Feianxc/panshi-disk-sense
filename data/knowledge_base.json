@@ -1,0 +1,2007 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "wechat-modern-store",
+      "basename_exact": [
+        "xwechat_files"
+      ],
+      "label": "微信新版数据仓库",
+      "category": "聊天与社交",
+      "owner": "微信",
+      "description": "微信 4.x 常用的数据根目录，通常包含账号、聊天附件、接收文件和迁移数据。",
+      "risk": "High",
+      "advice": "从微信的“设置 → 存储空间”按聊天和日期清理，不要整目录删除。",
+      "confidence": 0.99,
+      "evidence": "内置知识库：目录名 xwechat_files；若存在 wxid_*、msg、all_users 结构则进一步加固。"
+    },
+    {
+      "id": "wechat-legacy-store",
+      "basename_exact": [
+        "微信文件",
+        "WeChat Files"
+      ],
+      "label": "微信旧版数据",
+      "category": "聊天与社交",
+      "owner": "微信",
+      "description": "旧版微信保存消息数据库、图片、视频和接收文件的位置。",
+      "risk": "High",
+      "advice": "先在微信中确认账号与备份状态，再清理附件；不要删除 Msg*.db。",
+      "confidence": 0.98,
+      "evidence": "内置知识库：微信历史目录命名。"
+    },
+    {
+      "id": "windows-system",
+      "path_prefix": [
+        "C:\\Windows"
+      ],
+      "label": "Windows 系统文件",
+      "category": "系统",
+      "owner": "Windows",
+      "description": "Windows 核心组件、更新文件、日志和系统缓存所在区域。",
+      "risk": "High",
+      "advice": "只能通过 Windows 设置、磁盘清理或 DISM 处理，禁止整目录删除。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定系统路径。"
+    },
+    {
+      "id": "program-files",
+      "path_prefix": [
+        "C:\\Program Files",
+        "C:\\Program Files (x86)"
+      ],
+      "label": "已安装程序",
+      "category": "软件",
+      "owner": "Windows 应用",
+      "description": "软件安装目录，文件通常由安装器和卸载器管理。",
+      "risk": "High",
+      "advice": "从“设置 → 应用 → 已安装的应用”卸载，不要手工删程序目录。",
+      "confidence": 0.99,
+      "evidence": "Windows 固定程序目录。"
+    },
+    {
+      "id": "program-data",
+      "path_prefix": [
+        "C:\\ProgramData"
+      ],
+      "label": "软件公共数据",
+      "category": "软件数据",
+      "owner": "Windows 应用",
+      "description": "多个用户共享的软件配置、安装缓存、数据库和运行数据。",
+      "risk": "High",
+      "advice": "仅清理明确标注为缓存的子目录。",
+      "confidence": 0.98,
+      "evidence": "Windows 固定公共应用数据路径。"
+    },
+    {
+      "id": "user-temp",
+      "basename_exact": [
+        "Temp"
+      ],
+      "path_contains": [
+        "\\AppData\\Local\\Temp"
+      ],
+      "label": "用户临时文件",
+      "category": "可再生缓存",
+      "owner": "Windows 与应用",
+      "description": "应用运行、安装和解压时产生的临时内容。",
+      "risk": "Low",
+      "advice": "关闭应用后可清；占用中的文件应跳过。",
+      "confidence": 0.99,
+      "evidence": "固定临时目录路径。"
+    },
+    {
+      "id": "browser-cache",
+      "basename_exact": [
+        "Cache",
+        "Code Cache",
+        "GPUCache",
+        "CacheStorage",
+        "ShaderCache",
+        "GrShaderCache"
+      ],
+      "label": "浏览器或应用缓存（待确认所属应用）",
+      "category": "可再生缓存",
+      "owner": "浏览器/桌面应用",
+      "description": "页面资源、脚本、图形着色器或离线资源缓存。",
+      "risk": "Medium",
+      "advice": "先确认所属应用并关闭它，再通过应用内入口或清理 Preview 处理；不要同时删除账号、Cookie、密码或用户配置。",
+      "confidence": 0.72,
+      "evidence": "目录名是常见缓存命名，但仅凭 Cache/Code Cache/GPUCache 不能证明具体所属应用。"
+    },
+    {
+      "id": "nvidia-cache",
+      "path_contains": [
+        "\\NVIDIA\\DXCache",
+        "\\NVIDIA\\GLCache",
+        "\\D3DSCache"
+      ],
+      "label": "显卡着色器缓存",
+      "category": "可再生缓存",
+      "owner": "NVIDIA / DirectX",
+      "description": "显卡驱动为游戏和图形应用生成的可再生缓存。",
+      "risk": "Low",
+      "advice": "关闭游戏和图形软件后可清，首次重新打开可能短暂卡顿。",
+      "confidence": 0.98,
+      "evidence": "显卡缓存固定路径。"
+    },
+    {
+      "id": "software-distribution",
+      "path_contains": [
+        "\\Windows\\SoftwareDistribution\\Download"
+      ],
+      "label": "Windows 更新下载缓存",
+      "category": "系统管理缓存",
+      "owner": "Windows Update",
+      "description": "Windows 更新已下载或正在使用的安装文件。",
+      "risk": "Medium",
+      "advice": "完成更新并重启后，从 Windows“临时文件”入口清理。",
+      "confidence": 1.0,
+      "evidence": "Windows Update 固定缓存路径。"
+    },
+    {
+      "id": "delivery-optimization",
+      "path_contains": [
+        "\\DeliveryOptimization\\Cache"
+      ],
+      "label": "Windows 传递优化缓存",
+      "category": "系统管理缓存",
+      "owner": "Windows",
+      "description": "用于加速 Windows 更新和应用分发的下载分块。",
+      "risk": "Medium",
+      "advice": "从 Windows“临时文件”入口清理，不要手工删服务目录。",
+      "confidence": 1.0,
+      "evidence": "Windows 传递优化固定路径。"
+    },
+    {
+      "id": "recycle-bin",
+      "basename_exact": [
+        "$Recycle.Bin"
+      ],
+      "label": "回收站",
+      "category": "待删除内容",
+      "owner": "Windows",
+      "description": "用户已经删除、但尚可从回收站恢复的文件。",
+      "risk": "Medium",
+      "advice": "确认不再需要后再清空；清空后无法从回收站恢复。",
+      "confidence": 1.0,
+      "evidence": "Windows 回收站固定目录。"
+    },
+    {
+      "id": "node-modules",
+      "basename_exact": [
+        "node_modules"
+      ],
+      "label": "Node.js 项目依赖",
+      "category": "开发依赖",
+      "owner": "Node.js 项目",
+      "description": "项目安装的 JavaScript 依赖，可以重装但删除后项目暂时无法运行。",
+      "risk": "Medium",
+      "advice": "确认项目可重新执行 npm/pnpm install 后再清理。",
+      "confidence": 0.99,
+      "evidence": "Node.js 标准依赖目录名。"
+    },
+    {
+      "id": "git-store",
+      "basename_exact": [
+        ".git"
+      ],
+      "label": "Git 版本历史",
+      "category": "项目元数据",
+      "owner": "Git",
+      "description": "保存提交历史、分支、对象和仓库配置。",
+      "risk": "High",
+      "advice": "不要删除；删除会让目录失去版本历史。",
+      "confidence": 1.0,
+      "evidence": "Git 标准元数据目录。"
+    },
+    {
+      "id": "codex-data",
+      "path_contains": [
+        "\\.codex\\sessions",
+        "\\.codex\\archived_sessions",
+        "\\.codex\\sqlite-app"
+      ],
+      "label": "Codex 任务历史与数据库",
+      "category": "应用核心数据",
+      "owner": "Codex",
+      "description": "Codex 的任务历史、会话索引、日志数据库或归档记录。",
+      "risk": "High",
+      "advice": "不要直接删除；应从 Codex 的任务管理入口处理。",
+      "confidence": 0.99,
+      "evidence": "Codex 数据目录结构。"
+    },
+    {
+      "id": "drivers-folder",
+      "basename_exact": [
+        "Drivers"
+      ],
+      "label": "驱动安装包备份",
+      "category": "安装介质",
+      "owner": "电脑厂商/硬件驱动",
+      "description": "常见的整机驱动安装包或厂商恢复介质。",
+      "risk": "Medium",
+      "advice": "确认系统稳定且已有恢复介质后，可转移到外置盘归档。",
+      "confidence": 0.82,
+      "evidence": "常见厂商驱动目录名；仍需结合子目录验证。"
+    },
+    {
+      "id": "generic-users-root",
+      "path_prefix": [
+        "C:\\Users"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Windows 用户账户资料",
+      "category": "用户数据",
+      "owner": "Windows 用户账户",
+      "description": "各个 Windows 用户的桌面、文档、应用数据和个人设置。",
+      "risk": "High",
+      "advice": "不要整目录删除；应进入具体账户和具体资料类型处理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定用户资料根路径。",
+      "generic_container": true
+    },
+    {
+      "id": "user-profile-current",
+      "path_prefix": [
+        "%USERPROFILE%"
+      ],
+      "inherit_to_descendants": true,
+      "label": "当前用户个人资料",
+      "category": "用户数据",
+      "owner": "当前 Windows 用户",
+      "description": "该账户的文档、桌面、应用配置、开发环境和个人数据总目录。",
+      "risk": "High",
+      "advice": "默认保留；只清理已经解释清楚的缓存子目录。",
+      "confidence": 0.99,
+      "evidence": "%USERPROFILE% 是当前 Windows 用户的固定资料目录。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-user-appdata",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData"
+      ],
+      "inherit_to_descendants": true,
+      "label": "用户应用数据总目录",
+      "category": "应用数据",
+      "owner": "当前 Windows 用户",
+      "description": "应用配置、账号状态、缓存、数据库和本地运行文件的汇总目录。",
+      "risk": "High",
+      "advice": "禁止整目录清理；必须识别到具体应用及具体缓存后再处理。",
+      "confidence": 1.0,
+      "evidence": "Windows 用户配置固定目录 AppData。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-appdata-local",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local"
+      ],
+      "inherit_to_descendants": true,
+      "label": "本机应用数据",
+      "category": "应用数据",
+      "owner": "当前 Windows 用户下的应用",
+      "description": "只在本机使用的程序配置、缓存、安装文件和数据库。",
+      "risk": "High",
+      "advice": "不要整目录删除；逐个应用识别，优先使用应用自己的清理或卸载入口。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定目录 AppData\\Local。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-appdata-roaming",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming"
+      ],
+      "inherit_to_descendants": true,
+      "label": "随账户漫游的应用数据",
+      "category": "应用数据",
+      "owner": "当前 Windows 用户下的应用",
+      "description": "应用配置、插件、账号状态和部分用户内容；常被软件视为核心配置。",
+      "risk": "High",
+      "advice": "默认保留；卸载软件后也应确认不再需要配置和内容再处理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定目录 AppData\\Roaming。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-appdata-locallow",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\LocalLow"
+      ],
+      "inherit_to_descendants": true,
+      "label": "低权限应用与游戏数据",
+      "category": "应用数据",
+      "owner": "浏览器、游戏及沙盒应用",
+      "description": "低权限进程、Unity 游戏和部分启动器保存的数据。",
+      "risk": "High",
+      "advice": "不要按目录名直接删除；从对应游戏或应用入口清理。",
+      "confidence": 0.98,
+      "evidence": "Windows 固定目录 AppData\\LocalLow。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-user-documents",
+      "path_prefix": [
+        "%USERPROFILE%\\Documents"
+      ],
+      "inherit_to_descendants": true,
+      "label": "个人文档与应用文档",
+      "category": "个人资料",
+      "owner": "当前 Windows 用户",
+      "description": "个人文档、项目资料，以及部分应用放入“文档”的数据。",
+      "risk": "High",
+      "advice": "默认保留；按项目或文件内容人工归档，不按大小批量删除。",
+      "confidence": 1.0,
+      "evidence": "Windows 用户文档固定路径。"
+    },
+    {
+      "id": "generic-public-profile",
+      "path_prefix": [
+        "C:\\Users\\Public"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Windows 公共用户资料",
+      "category": "共享用户数据",
+      "owner": "本机所有用户",
+      "description": "所有本机账户共同可见的文档、桌面资源和应用示例。",
+      "risk": "High",
+      "advice": "确认没有其他账户或应用使用后再处理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定公共用户路径。"
+    },
+    {
+      "id": "generic-saved-games",
+      "path_prefix": [
+        "%USERPROFILE%\\Saved Games"
+      ],
+      "inherit_to_descendants": true,
+      "label": "游戏存档与游戏数据",
+      "category": "游戏数据",
+      "owner": "当前 Windows 用户",
+      "description": "Windows 约定的游戏存档目录，可能包含无法重新下载的进度。",
+      "risk": "High",
+      "advice": "默认保留；先确认云存档和游戏内备份状态。",
+      "confidence": 0.99,
+      "evidence": "Windows Saved Games 标准用户目录。"
+    },
+    {
+      "id": "generic-windows-upgrade",
+      "path_prefix": [
+        "C:\\$WINDOWS.~BT"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Windows 升级工作文件",
+      "category": "系统升级数据",
+      "owner": "Windows",
+      "description": "Windows 大版本升级或回退所需的安装工作目录。",
+      "risk": "Medium",
+      "advice": "确认系统升级完成且不需要回退后，从 Windows“临时文件/以前的 Windows 安装”入口清理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定升级目录 $WINDOWS.~BT。"
+    },
+    {
+      "id": "generic-c-tools",
+      "inherit_to_descendants": true,
+      "label": "本机开发与安全工具",
+      "category": "软件与工具",
+      "owner": "用户",
+      "description": "C 盘根目录下的便携式开发、诊断或安全工具集合。",
+      "risk": "High",
+      "advice": "逐个工具确认用途；不要因为未在卸载列表中就整目录删除。",
+      "confidence": 0.9,
+      "evidence": "已知目录结构路径 C:\\tools；子目录显示为独立工具包。",
+      "generic_container": true,
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\tools(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-hashcat",
+      "inherit_to_descendants": true,
+      "label": "Hashcat 密码审计工具",
+      "category": "安全工具",
+      "owner": "Hashcat",
+      "description": "GPU/CPU 密码哈希审计工具及其模块、规则和运行文件。",
+      "risk": "High",
+      "advice": "如确定不用，应整套归档或移除；不要只删 modules 等内部目录。",
+      "confidence": 0.99,
+      "evidence": "目录名 hashcat-7.1.2 与 Hashcat 官方版本命名一致。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)hashcat(?:[-_ ]?\\d+(?:\\.\\d+)*)?(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-tools-root",
+      "inherit_to_descendants": true,
+      "label": "软件与便携工具库",
+      "category": "软件与工具",
+      "owner": "用户",
+      "description": "用户集中保存的已安装软件、便携工具、安装包和应用数据目录。",
+      "risk": "High",
+      "advice": "先用卸载入口；便携软件应整目录确认，不要只删内部版本或 resources 目录。",
+      "confidence": 0.97,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "generic_container": true,
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\tool(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-business-work",
+      "inherit_to_descendants": true,
+      "label": "工作与项目资料",
+      "category": "业务资料",
+      "owner": "用户",
+      "description": "位于明确命名的工作目录，通常包含项目、文档、源码或交付资料。",
+      "risk": "High",
+      "advice": "默认保留；只清理可验证可重建的构建缓存和重复交付副本。",
+      "confidence": 0.98,
+      "evidence": "目录位于“工作”根目录；具体业务归属应由用户标签确认。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\工作(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-picture-library",
+      "inherit_to_descendants": true,
+      "label": "个人照片与影像资料",
+      "category": "个人媒体",
+      "owner": "用户及家庭",
+      "description": "照片、视频、原图和编辑成片等通常不可重新生成的个人媒体。",
+      "risk": "High",
+      "advice": "默认保留并做双份备份；只删除已人工比对的重复副本或废片。",
+      "confidence": 0.99,
+      "evidence": "常见图片资料库路径；个人媒体默认按高风险保护。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\Picture(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-study-library",
+      "inherit_to_descendants": true,
+      "label": "学习与考试资料",
+      "category": "学习资料",
+      "owner": "用户",
+      "description": "用户保存的课程、电子资料、辅导书和考试培训资源。",
+      "risk": "High",
+      "advice": "按考试阶段归档；确认课程已过期且已有备份后再删除。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\study(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-manual-temp",
+      "inherit_to_descendants": true,
+      "label": "人工临时中转目录",
+      "category": "临时与中转",
+      "owner": "用户",
+      "description": "由用户命名为“临时”的中转目录；名称不能证明内容可再生。",
+      "risk": "Medium",
+      "advice": "逐项查看时间、来源和备份；优先隔离观察，不自动永久删除。",
+      "confidence": 0.78,
+      "evidence": "内置通用规则：盘符根目录名为“临时”，仅依据名称进行保守判断。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\临时(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-xwechat-account",
+      "path_regex": "(?i)^[A-Z]:\\\\(?:[^\\\\]+\\\\)*xwechat_files\\\\wxid_[^\\\\]+(?:\\\\|$)",
+      "label": "微信账号数据目录",
+      "category": "聊天与社交",
+      "owner": "微信",
+      "description": "以 wxid_ 开头的账号专属聊天数据，包含消息、附件、数据库和迁移数据。",
+      "risk": "High",
+      "advice": "不要重命名或删除；先在微信内核对账号和备份。",
+      "confidence": 1.0,
+      "evidence": "微信新版 xwechat_files 的通用账号与消息目录结构。"
+    },
+    {
+      "id": "generic-xwechat-db",
+      "inherit_to_descendants": true,
+      "label": "微信消息数据库",
+      "category": "应用核心数据",
+      "owner": "微信",
+      "description": "保存聊天索引、消息记录和账号数据库的核心目录。",
+      "risk": "High",
+      "advice": "禁止手工删除；只能通过微信官方存储管理或完整备份后处理。",
+      "confidence": 1.0,
+      "evidence": "微信新版 xwechat_files 的通用账号与消息目录结构。",
+      "path_regex": "(?i)^[A-Z]:\\\\(?:[^\\\\]+\\\\)*xwechat_files\\\\wxid_[^\\\\]+\\\\db_storage(?:\\\\|$)"
+    },
+    {
+      "id": "generic-xwechat-files",
+      "inherit_to_descendants": true,
+      "label": "微信接收文件与迁移附件",
+      "category": "聊天附件",
+      "owner": "微信",
+      "description": "按月份保存的微信接收文件，以及聊天迁移产生的附件副本。",
+      "risk": "High",
+      "advice": "在微信内按聊天和日期清理；先确认工作文件已另存。",
+      "confidence": 0.99,
+      "evidence": "微信新版 xwechat_files 的通用账号与消息目录结构。",
+      "path_regex": "(?i)^[A-Z]:\\\\(?:[^\\\\]+\\\\)*xwechat_files\\\\wxid_[^\\\\]+\\\\msg\\\\(?:file|migrate)(?:\\\\|$)"
+    },
+    {
+      "id": "generic-xwechat-attach",
+      "inherit_to_descendants": true,
+      "label": "微信聊天图片与通用附件",
+      "category": "聊天附件",
+      "owner": "微信",
+      "description": "按内部散列目录保存的聊天图片和附件。",
+      "risk": "High",
+      "advice": "不要按散列目录批量删除；从微信存储管理按会话和日期清理。",
+      "confidence": 0.99,
+      "evidence": "微信新版 xwechat_files 的通用账号与消息目录结构。",
+      "path_regex": "(?i)^[A-Z]:\\\\(?:[^\\\\]+\\\\)*xwechat_files\\\\wxid_[^\\\\]+\\\\msg\\\\attach(?:\\\\|$)"
+    },
+    {
+      "id": "generic-xwechat-video",
+      "inherit_to_descendants": true,
+      "label": "微信聊天视频",
+      "category": "聊天媒体",
+      "owner": "微信",
+      "description": "聊天中收发的视频媒体。",
+      "risk": "High",
+      "advice": "先确认重要视频已另存，再从微信存储管理清理。",
+      "confidence": 0.99,
+      "evidence": "微信新版 xwechat_files 的通用账号与消息目录结构。",
+      "path_regex": "(?i)^[A-Z]:\\\\(?:[^\\\\]+\\\\)*xwechat_files\\\\wxid_[^\\\\]+\\\\msg\\\\video(?:\\\\|$)"
+    },
+    {
+      "id": "generic-xwechat-cache",
+      "basename_exact": [
+        "cache"
+      ],
+      "inherit_to_descendants": false,
+      "label": "微信新版缓存（需应用内清理）",
+      "category": "聊天缓存",
+      "owner": "微信",
+      "description": "微信新版账号目录中的缓存，可能与正在使用的索引和缩略图关联。",
+      "risk": "Medium",
+      "advice": "退出微信后仍优先使用微信“存储空间”入口；不要把它当通用浏览器缓存自动删。",
+      "confidence": 0.98,
+      "evidence": "同时匹配 xwechat_files 路径和 basename=cache。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\xwechat_files(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-wechat-legacy-image",
+      "label": "微信旧版聊天图片",
+      "category": "聊天媒体",
+      "owner": "微信",
+      "description": "旧版微信按会话保存的聊天图片与群聊图片。",
+      "risk": "High",
+      "advice": "确认业务图片和个人照片已另存，再从微信存储管理处理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:^|\\\\)(?:微信文件|WeChat Files)\\\\(?:wxid_[^\\\\]+|\\d{6,})\\\\Image(?:\\\\|$)"
+    },
+    {
+      "id": "generic-wechat-legacy-video",
+      "label": "微信旧版聊天视频",
+      "category": "聊天媒体",
+      "owner": "微信",
+      "description": "旧版微信账号收到或发送的视频。",
+      "risk": "High",
+      "advice": "确认重要视频已另存，再从微信内按日期清理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:^|\\\\)(?:微信文件|WeChat Files)\\\\(?:wxid_[^\\\\]+|\\d{6,})\\\\Video(?:\\\\|$)"
+    },
+    {
+      "id": "generic-wechat-mobilefile",
+      "inherit_to_descendants": true,
+      "label": "微信手机文件中转",
+      "category": "聊天附件",
+      "owner": "微信",
+      "description": "微信从手机端同步、接收或中转的文件。",
+      "risk": "High",
+      "advice": "核对文件是否已归档到业务/个人目录，再从微信入口清理。",
+      "confidence": 0.95,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:^|\\\\)(?:微信文件|WeChat Files)\\\\MobileFile(?:\\\\|$)"
+    },
+    {
+      "id": "generic-codex-home",
+      "path_prefix": [
+        "%USERPROFILE%\\.codex"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Codex 本地任务、插件与运行数据",
+      "category": "开发工具数据",
+      "owner": "Codex",
+      "description": "Codex 的配置、任务会话、插件、生成图片、缓存和本地数据库总目录。",
+      "risk": "High",
+      "advice": "不要整目录删除；会话从 Codex 任务管理处理，缓存只按明确子目录处理。",
+      "confidence": 0.99,
+      "evidence": "用户目录下标准 .codex 路径。"
+    },
+    {
+      "id": "generic-codex-generated-images",
+      "path_prefix": [
+        "%USERPROFILE%\\.codex\\generated_images"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Codex 生成图片成品",
+      "category": "用户生成媒体",
+      "owner": "Codex/用户",
+      "description": "Codex 图像生成产生的本地图片，属于用户可见成品而非普通缓存。",
+      "risk": "High",
+      "advice": "先查看并备份需要的图片，禁止当缓存自动清理。",
+      "confidence": 0.99,
+      "evidence": "已知目录结构 .codex\\generated_images。"
+    },
+    {
+      "id": "generic-codex-plugin-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\.codex\\plugins\\cache"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Codex 插件下载缓存",
+      "category": "开发工具缓存",
+      "owner": "Codex",
+      "description": "已下载的 Codex 插件包和运行依赖缓存，可由 Codex 重新获取，但版本可能影响当前功能。",
+      "risk": "Medium",
+      "advice": "仅在 Codex 关闭且插件路由修复/重装流程明确时处理，不手工随意删。",
+      "confidence": 0.94,
+      "evidence": "标准 .codex\\plugins\\cache 结构。",
+      "path_contains": [
+        "\\.codex\\plugins\\cache"
+      ]
+    },
+    {
+      "id": "generic-codex-runtime-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\.cache\\codex-runtimes"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Codex 本地运行时缓存",
+      "category": "开发工具缓存",
+      "owner": "Codex",
+      "description": "Codex 组件下载的本地运行时，可重新下载但会影响离线可用性和启动速度。",
+      "risk": "Medium",
+      "advice": "确认网络可用且 Codex 已关闭后，按 Codex 修复流程处理。",
+      "confidence": 0.96,
+      "evidence": "已知目录结构 .cache\\codex-runtimes\\codex-primary-runtime。"
+    },
+    {
+      "id": "generic-user-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\.cache"
+      ],
+      "inherit_to_descendants": true,
+      "label": "用户级工具缓存",
+      "category": "开发与应用缓存",
+      "owner": "多个开发工具/应用",
+      "description": "用户目录下由不同工具创建的缓存集合；具体可删性取决于子目录。",
+      "risk": "Medium",
+      "advice": "先识别子目录所属工具，再使用工具自己的 cache clean 命令。",
+      "confidence": 0.82,
+      "evidence": "标准用户级 .cache 命名，但内容所属应用不唯一。"
+    },
+    {
+      "id": "generic-conda-home",
+      "path_prefix": [
+        "%USERPROFILE%\\.conda"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Conda 环境与软件包数据",
+      "category": "开发环境",
+      "owner": "Conda",
+      "description": "Conda 环境、配置和下载的软件包集合。",
+      "risk": "High",
+      "advice": "不要整目录删除；用 conda env list 核对环境，用 conda clean 清包缓存。",
+      "confidence": 0.99,
+      "evidence": "Conda 标准用户目录 .conda。"
+    },
+    {
+      "id": "generic-conda-pkgs",
+      "path_prefix": [
+        "%USERPROFILE%\\.conda\\pkgs"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Conda 软件包缓存",
+      "category": "开发依赖缓存",
+      "owner": "Conda",
+      "description": "Conda 下载并解包的软件包缓存，可通过 Conda 命令清理。",
+      "risk": "Medium",
+      "advice": "优先运行 conda clean --all 的 Preview/确认流程，不直接删正在被环境引用的文件。",
+      "confidence": 0.99,
+      "evidence": "Conda 标准 .conda\\pkgs 路径。",
+      "path_contains": [
+        "\\.conda\\pkgs"
+      ]
+    },
+    {
+      "id": "generic-go-home",
+      "path_prefix": [
+        "%USERPROFILE%\\go"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Go 开发工作区与模块缓存",
+      "category": "开发环境",
+      "owner": "Go",
+      "description": "Go 工具链下载的模块、编译缓存和用户 Go 工作区数据。",
+      "risk": "High",
+      "advice": "源码默认保留；模块缓存用 go clean -modcache，避免整目录清理。",
+      "confidence": 0.97,
+      "evidence": "Go 标准用户 GOPATH 目录名 go。"
+    },
+    {
+      "id": "generic-go-mod-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\go\\pkg\\mod"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Go 模块下载缓存",
+      "category": "开发依赖缓存",
+      "owner": "Go",
+      "description": "Go 下载的第三方模块副本，可重新下载。",
+      "risk": "Medium",
+      "advice": "使用 go clean -modcache；清理后首次构建会重新联网下载。",
+      "confidence": 0.99,
+      "evidence": "Go 标准 GOPATH\\pkg\\mod 路径。"
+    },
+    {
+      "id": "generic-gradle-home",
+      "path_prefix": [
+        "%USERPROFILE%\\.gradle"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Gradle 构建环境与依赖缓存",
+      "category": "开发环境",
+      "owner": "Gradle",
+      "description": "Android/Java 项目的 Gradle 版本、依赖和构建缓存。",
+      "risk": "Medium",
+      "advice": "先停止 Gradle Daemon；优先清老版本缓存，勿删除项目源码。",
+      "confidence": 0.98,
+      "evidence": "Gradle 标准用户目录 .gradle。"
+    },
+    {
+      "id": "generic-vscode-state",
+      "path_prefix": [
+        "%USERPROFILE%\\.vscode",
+        "%USERPROFILE%\\AppData\\Roaming\\Code"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Visual Studio Code 扩展与用户状态",
+      "category": "开发工具数据",
+      "owner": "Visual Studio Code",
+      "description": "VS Code 扩展、设置、缓存和工作区状态。",
+      "risk": "High",
+      "advice": "不要整目录删除；扩展从 VS Code 管理，缓存需关闭程序后单独处理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-vscode-state-portable",
+      "inherit_to_descendants": true,
+      "label": "Visual Studio Code 扩展与用户状态",
+      "category": "开发工具数据",
+      "owner": "Visual Studio Code",
+      "description": "VS Code 扩展、设置、缓存和工作区状态。",
+      "risk": "High",
+      "advice": "不要整目录删除；扩展从 VS Code 管理，缓存需关闭程序后单独处理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Microsoft\\ VS\\ Code(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-cursor-state",
+      "path_prefix": [
+        "%USERPROFILE%\\.cursor",
+        "%USERPROFILE%\\AppData\\Roaming\\Cursor"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Cursor 编辑器与扩展数据",
+      "category": "开发工具数据",
+      "owner": "Cursor",
+      "description": "Cursor 程序、扩展、配置、索引和工作区状态。",
+      "risk": "High",
+      "advice": "扩展从 Cursor 管理；清索引前确认会重新扫描项目，不整目录删除。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-cursor-state-portable",
+      "inherit_to_descendants": true,
+      "label": "Cursor 编辑器与扩展数据",
+      "category": "开发工具数据",
+      "owner": "Cursor",
+      "description": "Cursor 程序、扩展、配置、索引和工作区状态。",
+      "risk": "High",
+      "advice": "扩展从 Cursor 管理；清索引前确认会重新扫描项目，不整目录删除。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)cursor(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-ai-dev-tools",
+      "path_prefix": [
+        "%USERPROFILE%\\.claude",
+        "%USERPROFILE%\\.claude-sneakpeek",
+        "%USERPROFILE%\\.claude-mem",
+        "%USERPROFILE%\\.trae",
+        "%USERPROFILE%\\.trae-cn",
+        "%USERPROFILE%\\.antigravity",
+        "%USERPROFILE%\\.qoder",
+        "%USERPROFILE%\\.workbuddy",
+        "%USERPROFILE%\\.coze",
+        "%USERPROFILE%\\.happy"
+      ],
+      "inherit_to_descendants": true,
+      "label": "AI 编程工具配置与运行数据",
+      "category": "开发工具数据",
+      "owner": "AI 编程工具",
+      "description": "Claude、Trae、Antigravity、Qoder、WorkBuddy、Coze、Happy 等工具的配置、会话、运行时或插件。",
+      "risk": "High",
+      "advice": "默认保留；从对应工具的设置/任务入口处理，不把隐藏目录当缓存批量删。",
+      "confidence": 0.9,
+      "evidence": "已知目录结构多个以产品名命名的用户隐藏目录和工具安装目录。"
+    },
+    {
+      "id": "generic-ai-dev-tools-portable",
+      "inherit_to_descendants": true,
+      "label": "AI 编程工具配置与运行数据",
+      "category": "开发工具数据",
+      "owner": "AI 编程工具",
+      "description": "Claude、Trae、Antigravity、Qoder、WorkBuddy、Coze、Happy 等工具的配置、会话、运行时或插件。",
+      "risk": "High",
+      "advice": "默认保留；从对应工具的设置/任务入口处理，不把隐藏目录当缓存批量删。",
+      "confidence": 0.9,
+      "evidence": "已知目录结构多个以产品名命名的用户隐藏目录和工具安装目录。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Antigravity(?:\\\\|$))|(?:(?:^|\\\\)happy\\-coder(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-cc-switch",
+      "path_prefix": [
+        "%USERPROFILE%\\.cc-switch",
+        "%USERPROFILE%\\AppData\\Local\\com.ccswitch.desktop"
+      ],
+      "inherit_to_descendants": true,
+      "label": "AI 命令行配置切换工具数据",
+      "category": "开发工具数据",
+      "owner": "CC Switch",
+      "description": "管理多个 AI 命令行工具配置、环境和本地状态。",
+      "risk": "High",
+      "advice": "从 CC Switch 内管理配置；避免直接删除以免丢失连接设置。",
+      "confidence": 0.96,
+      "evidence": "已知目录结构 .cc-switch 与 Local\\com.ccswitch.desktop。"
+    },
+    {
+      "id": "generic-bun-home",
+      "path_prefix": [
+        "%USERPROFILE%\\.bun"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Bun JavaScript 运行时数据",
+      "category": "开发环境",
+      "owner": "Bun",
+      "description": "Bun 运行时、包缓存和全局安装数据。",
+      "risk": "Medium",
+      "advice": "用 Bun 自带命令核对缓存/全局包，勿直接删正在使用的运行时。",
+      "confidence": 0.96,
+      "evidence": "Bun 标准用户目录 .bun。"
+    },
+    {
+      "id": "generic-user-local-config",
+      "path_prefix": [
+        "%USERPROFILE%\\.local",
+        "%USERPROFILE%\\.config"
+      ],
+      "inherit_to_descendants": true,
+      "label": "用户级程序配置与安装数据",
+      "category": "开发与应用数据",
+      "owner": "多个应用",
+      "description": "Unix 风格工具在 Windows 用户目录下保存的 .local/.config 数据。",
+      "risk": "High",
+      "advice": "先识别具体子目录；不要把配置目录当缓存整目录删除。",
+      "confidence": 0.78,
+      "evidence": "仅依据标准 .local/.config 命名，所属应用可能不同。"
+    },
+    {
+      "id": "generic-wechat-program",
+      "inherit_to_descendants": true,
+      "label": "微信桌面程序文件",
+      "category": "聊天软件",
+      "owner": "微信",
+      "description": "微信桌面客户端程序、版本文件和运行组件。",
+      "risk": "High",
+      "advice": "从 Windows 已安装应用或微信卸载器处理，不手工删版本目录。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)微信(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-dingtalk",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\DingTalk_133",
+        "%USERPROFILE%\\AppData\\Roaming\\DingTalk"
+      ],
+      "inherit_to_descendants": true,
+      "label": "钉钉程序与用户数据",
+      "category": "办公沟通",
+      "owner": "钉钉",
+      "description": "钉钉客户端程序、插件、升级版本和用户缓存/配置。",
+      "risk": "High",
+      "advice": "从钉钉设置或卸载器处理；聊天文件先备份，不删 current/plugins。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-dingtalk-portable",
+      "inherit_to_descendants": true,
+      "label": "钉钉程序与用户数据",
+      "category": "办公沟通",
+      "owner": "钉钉",
+      "description": "钉钉客户端程序、插件、升级版本和用户缓存/配置。",
+      "risk": "High",
+      "advice": "从钉钉设置或卸载器处理；聊天文件先备份，不删 current/plugins。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)DingDing(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-feishu",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\LarkShell"
+      ],
+      "inherit_to_descendants": true,
+      "label": "飞书程序与用户数据",
+      "category": "办公沟通",
+      "owner": "飞书",
+      "description": "飞书客户端程序、Web 内容组件、账号配置和本地数据。",
+      "risk": "High",
+      "advice": "从飞书设置清理缓存或卸载；重要聊天/云文档应在应用内确认。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-feishu-portable",
+      "inherit_to_descendants": true,
+      "label": "飞书程序与用户数据",
+      "category": "办公沟通",
+      "owner": "飞书",
+      "description": "飞书客户端程序、Web 内容组件、账号配置和本地数据。",
+      "risk": "High",
+      "advice": "从飞书设置清理缓存或卸载；重要聊天/云文档应在应用内确认。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Feishu(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-quark",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Quark",
+        "%USERPROFILE%\\AppData\\Local\\quark-cloud-drive-updater"
+      ],
+      "inherit_to_descendants": true,
+      "label": "夸克浏览器与云盘数据",
+      "category": "浏览器与云盘",
+      "owner": "夸克",
+      "description": "夸克程序版本、浏览器配置、缓存和云盘升级数据。",
+      "risk": "High",
+      "advice": "浏览器数据从夸克设置清理；程序版本通过卸载/更新器处理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-quark-portable",
+      "inherit_to_descendants": true,
+      "label": "夸克浏览器与云盘数据",
+      "category": "浏览器与云盘",
+      "owner": "夸克",
+      "description": "夸克程序版本、浏览器配置、缓存和云盘升级数据。",
+      "risk": "High",
+      "advice": "浏览器数据从夸克设置清理；程序版本通过卸载/更新器处理。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Quark(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-wemeet",
+      "inherit_to_descendants": true,
+      "label": "腾讯会议程序文件",
+      "category": "在线会议",
+      "owner": "腾讯会议",
+      "description": "腾讯会议客户端、版本组件、会议缓存和日志。",
+      "risk": "High",
+      "advice": "从腾讯会议设置清缓存或使用卸载器，不直接删版本目录。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)huiyi(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-adrive",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\aDrive"
+      ],
+      "inherit_to_descendants": true,
+      "label": "阿里云盘程序与同步数据",
+      "category": "云盘",
+      "owner": "阿里云盘",
+      "description": "阿里云盘客户端、同步数据库、账号状态和本地同步索引。",
+      "risk": "High",
+      "advice": "从阿里云盘设置调整缓存/同步位置；不要删除 sync_drive_app\\data。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-adrive-portable",
+      "inherit_to_descendants": true,
+      "label": "阿里云盘程序与同步数据",
+      "category": "云盘",
+      "owner": "阿里云盘",
+      "description": "阿里云盘客户端、同步数据库、账号状态和本地同步索引。",
+      "risk": "High",
+      "advice": "从阿里云盘设置调整缓存/同步位置；不要删除 sync_drive_app\\data。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)aDrive(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-zwcad",
+      "inherit_to_descendants": true,
+      "label": "中望 CAD 程序文件",
+      "category": "工程软件",
+      "owner": "中望 CAD",
+      "description": "中望 CAD 主程序、语言资源和组件。",
+      "risk": "High",
+      "advice": "使用卸载器或安装维护程序处理，不手工删除 zh-CN 等组件目录。",
+      "confidence": 0.99,
+      "evidence": "目录名 ZWCAD 且安装注册表可交叉识别。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)ZWCAD(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-pdfelement",
+      "inherit_to_descendants": true,
+      "label": "万兴 PDF 编辑器程序文件",
+      "category": "办公软件",
+      "owner": "Wondershare PDFelement",
+      "description": "PDF 编辑器及文档渲染/识别引擎组件。",
+      "risk": "High",
+      "advice": "使用卸载器处理；不要单删 FREngine 等内部组件。",
+      "confidence": 0.99,
+      "evidence": "目录 PDFelement11 与其 FREngine 组件。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)PDFelement11(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-mingw",
+      "inherit_to_descendants": true,
+      "label": "MinGW-w64 编译工具链",
+      "category": "开发环境",
+      "owner": "MinGW-w64",
+      "description": "Windows C/C++ 编译器、标准库、头文件和构建工具。",
+      "risk": "High",
+      "advice": "确认没有项目依赖后整套归档/卸载；不要只删 bin/libexec。",
+      "confidence": 0.99,
+      "evidence": "标准 mingw64 与 x86_64-w64-mingw32 目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)mingw64(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-telegram",
+      "inherit_to_descendants": true,
+      "label": "Telegram 客户端与账号数据",
+      "category": "聊天与社交",
+      "owner": "Telegram",
+      "description": "Telegram Desktop 程序和 tdata 账号会话/媒体缓存。",
+      "risk": "High",
+      "advice": "从 Telegram 设置清缓存；tdata 含登录状态，禁止直接删除或外传。",
+      "confidence": 0.99,
+      "evidence": "已知目录结构 Telegram Desktop\\tdata 标准结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Telegram\\ Desktop(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-leigod",
+      "inherit_to_descendants": true,
+      "label": "雷神加速器程序文件",
+      "category": "网络与游戏工具",
+      "owner": "雷神加速器",
+      "description": "游戏网络加速器客户端程序和运行组件。",
+      "risk": "High",
+      "advice": "使用卸载器处理；缓存从软件设置清理。",
+      "confidence": 0.98,
+      "evidence": "目录 LeiGod_Acc 与产品常用安装名一致。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)LeiGod_Acc(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-xmind",
+      "inherit_to_descendants": true,
+      "label": "XMind 思维导图程序",
+      "category": "办公软件",
+      "owner": "XMind",
+      "description": "思维导图客户端程序及资源。",
+      "risk": "High",
+      "advice": "使用卸载器处理；导图文档先确认保存位置。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)思维导图(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-qq-portable",
+      "inherit_to_descendants": true,
+      "label": "QQ 便携版程序文件",
+      "category": "聊天与社交",
+      "owner": "腾讯 QQ",
+      "description": "QQ 绿色版程序与组件；聊天资料可能另存于用户文档。",
+      "risk": "High",
+      "advice": "先确认聊天文件与登录数据位置，再整套归档或移除。",
+      "confidence": 0.98,
+      "evidence": "目录名“腾讯QQ 9.7.3 ... 绿色版”及 QQ 子目录。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)腾讯QQ(?:\\s+\\d[\\d.]*.*)?(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-flash-browser",
+      "inherit_to_descendants": true,
+      "label": "FlashBrowser 浏览器程序",
+      "category": "浏览器",
+      "owner": "FlashBrowser",
+      "description": "本地浏览器程序及 Release 构建文件。",
+      "risk": "High",
+      "advice": "确认书签/配置已导出后再卸载或整套归档。",
+      "confidence": 0.86,
+      "evidence": "仅依据目录 FlashBrowser_v1.0.6/Release，未读取文件内容。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)FlashBrowser(?:[_-]?v?\\d[\\w.-]*)?(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-tuba-toolbox",
+      "inherit_to_descendants": true,
+      "label": "图吧工具箱硬件诊断工具集",
+      "category": "硬件工具",
+      "owner": "图吧工具箱",
+      "description": "硬件检测、压力测试和系统诊断工具集合。",
+      "risk": "High",
+      "advice": "逐项确认；可整套归档，不要只删 tools 内部组件。",
+      "confidence": 0.99,
+      "evidence": "目录名图吧工具箱及版本号。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)图吧工具箱\\d*(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-proxy-tools",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\io.github.clash-verge-rev.clash-verge-rev"
+      ],
+      "inherit_to_descendants": true,
+      "label": "代理与网络连接工具",
+      "category": "网络工具",
+      "owner": "Clash/v2rayN/Clash Verge",
+      "description": "网络代理客户端、内核、规则和用户配置。",
+      "risk": "High",
+      "advice": "从对应客户端管理订阅与缓存；先备份配置，勿整目录删除。",
+      "confidence": 0.97,
+      "evidence": "已知目录结构 Clash.for.Windows、Clash Verge、v2rayN 与 VPN/Clash 路径。"
+    },
+    {
+      "id": "generic-proxy-tools-portable",
+      "inherit_to_descendants": true,
+      "label": "代理与网络连接工具",
+      "category": "网络工具",
+      "owner": "Clash/v2rayN/Clash Verge",
+      "description": "网络代理客户端、内核、规则和用户配置。",
+      "risk": "High",
+      "advice": "从对应客户端管理订阅与缓存；先备份配置，勿整目录删除。",
+      "confidence": 0.97,
+      "evidence": "已知目录结构 Clash.for.Windows、Clash Verge、v2rayN 与 VPN/Clash 路径。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)(?:clashcn\\.com_)?Clash[ .]for[ .]Windows(?:[-_].*)?(?:\\\\|$))|(?:(?:^|\\\\)Clash\\ Verge(?:\\\\|$))|(?:(?:^|\\\\)VPN(?:\\\\|$))|(?:(?:^|\\\\)v2rayN(?:[-_].*)?(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-awesun",
+      "inherit_to_descendants": true,
+      "label": "向日葵远程控制程序",
+      "category": "远程控制",
+      "owner": "向日葵/AweSun",
+      "description": "远程桌面客户端、服务组件和连接配置。",
+      "risk": "High",
+      "advice": "使用卸载器处理；删除前确认无人依赖远程连接。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)SunloginClient(?:\\\\|$))|(?:(?:^|\\\\)向日葵(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-miniconda",
+      "inherit_to_descendants": true,
+      "label": "Miniconda Python 环境",
+      "category": "开发环境",
+      "owner": "Miniconda",
+      "description": "Python 解释器、Conda 环境和第三方包。",
+      "risk": "High",
+      "advice": "用 conda env list 核对环境；通过卸载/Conda 命令处理。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)MINICONDA(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-chatbox",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\xyz.chatboxapp.app"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Chatbox AI 客户端",
+      "category": "AI 应用",
+      "owner": "Chatbox",
+      "description": "Chatbox 桌面程序、配置和对话数据。",
+      "risk": "High",
+      "advice": "先从应用内导出需要的配置/对话，再卸载或清缓存。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-chatbox-portable",
+      "inherit_to_descendants": true,
+      "label": "Chatbox AI 客户端",
+      "category": "AI 应用",
+      "owner": "Chatbox",
+      "description": "Chatbox 桌面程序、配置和对话数据。",
+      "risk": "High",
+      "advice": "先从应用内导出需要的配置/对话，再卸载或清缓存。",
+      "confidence": 0.98,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)AIbox(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-thunder",
+      "inherit_to_descendants": true,
+      "label": "迅雷下载程序",
+      "category": "下载工具",
+      "owner": "迅雷",
+      "description": "迅雷客户端程序、下载组件和可能的任务状态。",
+      "risk": "High",
+      "advice": "先核对未完成下载及默认下载目录，再从卸载器处理。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)Thunder(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-todesk",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\ToDesk"
+      ],
+      "inherit_to_descendants": true,
+      "label": "ToDesk 远程控制程序与数据",
+      "category": "远程控制",
+      "owner": "ToDesk",
+      "description": "ToDesk 客户端、配置、日志和连接状态。",
+      "risk": "High",
+      "advice": "用卸载器处理；清理前确认远程连接不再需要。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-todesk-portable",
+      "inherit_to_descendants": true,
+      "label": "ToDesk 远程控制程序与数据",
+      "category": "远程控制",
+      "owner": "ToDesk",
+      "description": "ToDesk 客户端、配置、日志和连接状态。",
+      "risk": "High",
+      "advice": "用卸载器处理；清理前确认远程连接不再需要。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)todesk(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-microsoft-user-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Microsoft",
+        "%USERPROFILE%\\AppData\\Roaming\\Microsoft"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Microsoft 应用用户数据",
+      "category": "应用数据",
+      "owner": "Microsoft",
+      "description": "Windows、Office、Edge/WebView 等 Microsoft 应用的用户配置、缓存和组件数据。",
+      "risk": "High",
+      "advice": "优先从 Windows/Office/Edge 设置清理；不要整目录删除。",
+      "confidence": 0.94,
+      "evidence": "已知目录结构 AppData Local/Roaming\\Microsoft。"
+    },
+    {
+      "id": "generic-uwp-packages",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Packages"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Microsoft Store 应用数据",
+      "category": "应用数据",
+      "owner": "Windows 应用",
+      "description": "每个 Store/UWP 应用的配置、缓存和本地数据库。",
+      "risk": "High",
+      "advice": "从“设置 → 应用 → 已安装的应用 → 重置/卸载”处理，不手工删包目录。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定 AppData\\Local\\Packages。"
+    },
+    {
+      "id": "generic-user-programs",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Programs"
+      ],
+      "inherit_to_descendants": true,
+      "label": "当前用户安装的软件",
+      "category": "软件",
+      "owner": "用户级应用",
+      "description": "仅为当前账户安装的程序主文件。",
+      "risk": "High",
+      "advice": "从已安装应用或软件卸载器处理，不直接删除。",
+      "confidence": 1.0,
+      "evidence": "Windows 常用用户级安装路径 AppData\\Local\\Programs。"
+    },
+    {
+      "id": "generic-openai-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\OpenAI"
+      ],
+      "inherit_to_descendants": true,
+      "label": "OpenAI/Codex 桌面应用数据",
+      "category": "AI 应用数据",
+      "owner": "OpenAI",
+      "description": "OpenAI/Codex 桌面应用的本地配置、缓存和运行状态。",
+      "risk": "High",
+      "advice": "从应用设置或任务管理处理；不要整目录清理。",
+      "confidence": 0.98,
+      "evidence": "已知目录结构 AppData\\Local\\OpenAI。"
+    },
+    {
+      "id": "generic-nvidia-user-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\NVIDIA",
+        "%USERPROFILE%\\AppData\\Local\\NVIDIA Corporation"
+      ],
+      "inherit_to_descendants": true,
+      "label": "NVIDIA 显卡应用数据",
+      "category": "显卡数据",
+      "owner": "NVIDIA",
+      "description": "NVIDIA 驱动应用、着色器、日志和用户级组件数据。",
+      "risk": "Medium",
+      "advice": "着色器缓存从 Windows/NVIDIA 入口处理；不要删除驱动核心目录。",
+      "confidence": 0.98,
+      "evidence": "已知目录结构 Local\\NVIDIA 与 Local\\NVIDIA Corporation。"
+    },
+    {
+      "id": "generic-keyshot",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\KeyShot10"
+      ],
+      "inherit_to_descendants": true,
+      "label": "KeyShot 10 渲染软件数据",
+      "category": "工程软件数据",
+      "owner": "KeyShot",
+      "description": "KeyShot 10 渲染缓存、资源和用户配置。",
+      "risk": "High",
+      "advice": "从 KeyShot 内管理缓存/资源；项目和材质库先备份。",
+      "confidence": 0.98,
+      "evidence": "目录名 Local\\KeyShot10。"
+    },
+    {
+      "id": "generic-steam",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Steam"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Steam 客户端与游戏数据",
+      "category": "游戏平台",
+      "owner": "Steam",
+      "description": "Steam 客户端配置、缓存和游戏相关用户数据。",
+      "risk": "High",
+      "advice": "从 Steam“存储/下载”入口清理或卸载游戏，不手工删库。",
+      "confidence": 0.99,
+      "evidence": "已知目录结构 AppData\\Local\\Steam。"
+    },
+    {
+      "id": "generic-autodesk-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Autodesk",
+        "%USERPROFILE%\\AppData\\Roaming\\Autodesk"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Autodesk 软件用户数据",
+      "category": "工程软件数据",
+      "owner": "Autodesk",
+      "description": "Autodesk/CAD 软件的配置、缓存、授权和组件数据。",
+      "risk": "High",
+      "advice": "从 Autodesk Access/卸载器或软件设置处理。",
+      "confidence": 0.99,
+      "evidence": "已知目录结构 AppData Local/Roaming\\Autodesk。"
+    },
+    {
+      "id": "generic-obsidian",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Obsidian"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Obsidian 笔记应用数据",
+      "category": "知识管理",
+      "owner": "Obsidian",
+      "description": "Obsidian 桌面应用的缓存、插件和工作区状态；正文仓库通常另存。",
+      "risk": "High",
+      "advice": "先确认笔记仓库位置和同步状态，再从应用设置处理缓存。",
+      "confidence": 0.98,
+      "evidence": "目录名 AppData\\Local\\Obsidian。"
+    },
+    {
+      "id": "generic-wechat-devtools",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\微信开发者工具"
+      ],
+      "inherit_to_descendants": true,
+      "label": "微信开发者工具数据",
+      "category": "开发工具数据",
+      "owner": "微信开发者工具",
+      "description": "小程序开发工具、模拟器、编译缓存和项目状态。",
+      "risk": "High",
+      "advice": "从开发者工具设置清缓存；项目源码另行确认。",
+      "confidence": 0.99,
+      "evidence": "目录名 AppData\\Local\\微信开发者工具。"
+    },
+    {
+      "id": "generic-tencent-user-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\Tencent",
+        "%USERPROFILE%\\AppData\\Roaming\\Tencent",
+        "%USERPROFILE%\\Documents\\Tencent Files"
+      ],
+      "inherit_to_descendants": true,
+      "label": "腾讯应用用户数据",
+      "category": "聊天与应用数据",
+      "owner": "腾讯",
+      "description": "QQ、微信或其他腾讯客户端的账号配置、聊天附件索引和缓存汇总。",
+      "risk": "High",
+      "advice": "必须进入具体产品清理；不要整目录删除。",
+      "confidence": 0.9,
+      "evidence": "已知目录结构 Local/Roaming\\Tencent 与 Documents\\Tencent Files。"
+    },
+    {
+      "id": "generic-go-build-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\go-build"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Go 编译缓存",
+      "category": "开发缓存",
+      "owner": "Go",
+      "description": "Go 工具链生成的本机编译缓存，可重新生成。",
+      "risk": "Medium",
+      "advice": "使用 go clean -cache；清理后首次构建会变慢。",
+      "confidence": 1.0,
+      "evidence": "Go 固定缓存目录 AppData\\Local\\go-build。"
+    },
+    {
+      "id": "generic-node-pnpm-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\pnpm-cache",
+        "%USERPROFILE%\\AppData\\Local\\node-gyp",
+        "%USERPROFILE%\\AppData\\Local\\node",
+        "%USERPROFILE%\\AppData\\Local\\electron",
+        "%USERPROFILE%\\AppData\\Local\\ffmpeg-static-nodejs"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Node.js/pnpm 开发缓存",
+      "category": "开发缓存",
+      "owner": "Node.js/pnpm",
+      "description": "包管理器、node-gyp、Electron 或 Node 工具下载/编译的缓存与组件。",
+      "risk": "Medium",
+      "advice": "使用 npm/pnpm 对应 cache/store 命令；不要删除 Roaming\\npm 的全局命令入口。",
+      "confidence": 0.9,
+      "evidence": "已知目录结构 pnpm-cache、node-gyp、node、electron、ffmpeg-static-nodejs。"
+    },
+    {
+      "id": "generic-npm-global",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\npm"
+      ],
+      "inherit_to_descendants": true,
+      "label": "npm 全局命令与软件包",
+      "category": "开发环境",
+      "owner": "npm",
+      "description": "npm 全局安装的命令入口和包，不是普通下载缓存。",
+      "risk": "High",
+      "advice": "先运行 npm list -g --depth=0；通过 npm uninstall -g 管理。",
+      "confidence": 1.0,
+      "evidence": "Windows npm 全局目录 AppData\\Roaming\\npm。"
+    },
+    {
+      "id": "generic-playwright-browsers",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\ms-playwright-go"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Playwright 自动化浏览器运行时",
+      "category": "开发工具缓存",
+      "owner": "Playwright",
+      "description": "自动化测试下载的浏览器和驱动，可重新安装但会占用网络和时间。",
+      "risk": "Medium",
+      "advice": "确认没有测试正在运行后，用 Playwright 安装/卸载命令管理。",
+      "confidence": 0.98,
+      "evidence": "已知目录结构 Local\\ms-playwright-go。"
+    },
+    {
+      "id": "generic-crash-dumps",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\CrashDumps"
+      ],
+      "inherit_to_descendants": true,
+      "label": "应用崩溃转储",
+      "category": "诊断文件",
+      "owner": "Windows/应用",
+      "description": "程序崩溃时写入的调试转储，可用于定位故障。",
+      "risk": "Medium",
+      "advice": "若近期不排查崩溃，可从 Windows 临时文件入口或 Preview 清理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定 AppData\\Local\\CrashDumps。"
+    },
+    {
+      "id": "generic-godot-unity",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\Godot",
+        "%USERPROFILE%\\AppData\\Roaming\\Unity",
+        "C:\\Users\\Public\\Documents\\Unity Projects"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Godot/Unity 游戏开发数据",
+      "category": "开发与游戏数据",
+      "owner": "Godot/Unity",
+      "description": "游戏引擎编辑器配置、导入缓存、项目示例或运行数据。",
+      "risk": "High",
+      "advice": "项目源码和导出成品默认保留；缓存从引擎内处理。",
+      "confidence": 0.98,
+      "evidence": "已知目录结构 Roaming\\Godot、Roaming\\Unity 和 Public Documents\\Unity Projects。"
+    },
+    {
+      "id": "generic-mihoyo",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\miHoYo",
+        "%USERPROFILE%\\AppData\\LocalLow\\miHoYo"
+      ],
+      "inherit_to_descendants": true,
+      "label": "米哈游游戏与启动器数据",
+      "category": "游戏数据",
+      "owner": "米哈游",
+      "description": "米哈游游戏的本地配置、资源索引、日志和缓存。",
+      "risk": "High",
+      "advice": "从米哈游启动器/游戏设置修复或卸载，不手工删账号数据。",
+      "confidence": 0.98,
+      "evidence": "目录名 miHoYo，位于 Roaming/LocalLow 标准游戏数据区域。"
+    },
+    {
+      "id": "generic-game-publisher-data",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\LocalLow\\seasun",
+        "%USERPROFILE%\\AppData\\LocalLow\\Hypergryph",
+        "%USERPROFILE%\\AppData\\LocalLow\\NetEase",
+        "%USERPROFILE%\\AppData\\LocalLow\\perfect",
+        "%USERPROFILE%\\AppData\\Local\\NetEase",
+        "%USERPROFILE%\\AppData\\Roaming\\EldenRing",
+        "%USERPROFILE%\\AppData\\Roaming\\riot-client-ux",
+        "%USERPROFILE%\\AppData\\Local\\Returnal",
+        "%USERPROFILE%\\AppData\\Local\\Starfield"
+      ],
+      "inherit_to_descendants": true,
+      "label": "游戏厂商与启动器数据",
+      "category": "游戏数据",
+      "owner": "对应游戏/发行商",
+      "description": "Seasun、Hypergryph、NetEase、Perfect、Riot、Elden Ring、Returnal、Starfield 等游戏或启动器的用户数据。",
+      "risk": "High",
+      "advice": "从对应游戏平台管理；先确认云存档，禁止按大小自动删除。",
+      "confidence": 0.86,
+      "evidence": "目录名与游戏/厂商常用名称一致，且位于 AppData Local/LocalLow/Roaming。"
+    },
+    {
+      "id": "generic-yuque-baidu",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\yuque-desktop",
+        "%USERPROFILE%\\AppData\\Roaming\\baidunetdisk"
+      ],
+      "inherit_to_descendants": true,
+      "label": "语雀/百度网盘应用数据",
+      "category": "知识与云盘",
+      "owner": "语雀/百度网盘",
+      "description": "桌面客户端配置、缓存和同步状态。",
+      "risk": "High",
+      "advice": "从应用内管理缓存与同步；不要把云盘本地目录直接视为可删副本。",
+      "confidence": 0.98,
+      "evidence": "已知目录结构 Roaming\\yuque-desktop 与 baidunetdisk。"
+    },
+    {
+      "id": "generic-rhino-corel-adobe",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\McNeel",
+        "%USERPROFILE%\\AppData\\Roaming\\Corel",
+        "%USERPROFILE%\\AppData\\Roaming\\com.adobe.dunamis"
+      ],
+      "inherit_to_descendants": true,
+      "label": "工程与创意软件用户数据",
+      "category": "工程/创意软件数据",
+      "owner": "McNeel/Corel/Adobe",
+      "description": "Rhino、Corel、Adobe 等创意工程软件的配置、插件、授权和缓存。",
+      "risk": "High",
+      "advice": "从对应软件或 Creative Cloud 管理；插件和预设先备份。",
+      "confidence": 0.96,
+      "evidence": "已知目录结构 Roaming\\McNeel/Corel/com.adobe.dunamis。"
+    },
+    {
+      "id": "generic-appdata-fallback",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData"
+      ],
+      "inherit_to_descendants": true,
+      "label": "具体应用的数据（归属待进一步确认）",
+      "category": "应用数据",
+      "owner": "目录名对应的应用",
+      "description": "位于 AppData 的应用专属目录，但当前规则不能仅凭名称可靠说明具体厂商或内容。",
+      "risk": "High",
+      "advice": "保留原始目录名并先在已安装应用中核对；不要自动删除。",
+      "confidence": 0.62,
+      "evidence": "继承自 Windows AppData 固定上下文；具体产品归属未得到注册表或用户确认。",
+      "generic_container": true
+    },
+    {
+      "id": "generic-system-volume",
+      "inherit_to_descendants": true,
+      "label": "系统还原与卷索引数据",
+      "category": "系统核心数据",
+      "owner": "Windows",
+      "description": "系统还原点、卷影副本、搜索/卷跟踪等受保护数据。",
+      "risk": "High",
+      "advice": "禁止手工删除；通过“系统保护”、还原点或 Windows 官方入口管理。",
+      "confidence": 1.0,
+      "evidence": "Windows 每个 NTFS 卷的固定受保护目录。",
+      "path_regex": "(?i)^[A-Z]:\\\\System Volume Information(?:\\\\|$)"
+    },
+    {
+      "id": "generic-recovery",
+      "path_prefix": [
+        "C:\\Recovery"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Windows/OEM 恢复环境",
+      "category": "系统恢复",
+      "owner": "Windows/电脑厂商",
+      "description": "系统恢复环境、OEM 恢复配置和修复资源。",
+      "risk": "High",
+      "advice": "禁止删除；会影响系统恢复和厂商恢复功能。",
+      "confidence": 1.0,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-config-msi",
+      "inherit_to_descendants": true,
+      "label": "Windows Installer 回滚文件",
+      "category": "系统安装数据",
+      "owner": "Windows Installer",
+      "description": "软件安装、更新或回滚期间创建的受保护文件。",
+      "risk": "High",
+      "advice": "不要手工删除；先完成/修复相关安装，必要时通过官方安装器处理。",
+      "confidence": 1.0,
+      "evidence": "Windows Installer 固定 Config.Msi 目录名。",
+      "path_regex": "(?i)^[A-Z]:\\\\Config\\.Msi(?:\\\\|$)"
+    },
+    {
+      "id": "generic-documents-settings-junction",
+      "path_prefix": [
+        "C:\\Documents and Settings"
+      ],
+      "inherit_to_descendants": true,
+      "label": "旧版用户目录兼容入口",
+      "category": "系统兼容链接",
+      "owner": "Windows",
+      "description": "为旧软件保留的兼容性目录链接，通常指向 Users。",
+      "risk": "High",
+      "advice": "禁止删除或递归扫描；这是系统重解析点，不是重复副本。",
+      "confidence": 1.0,
+      "evidence": "Windows Vista 以后固定兼容联接点 Documents and Settings。"
+    },
+    {
+      "id": "generic-autodesk-installer-root",
+      "path_prefix": [
+        "C:\\Autodesk"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Autodesk 安装解压与维护文件",
+      "category": "安装介质",
+      "owner": "Autodesk",
+      "description": "Autodesk 安装器解压、Web Installer 或维护组件使用的文件。",
+      "risk": "Medium",
+      "advice": "先确认 Autodesk 产品安装/修复已完成；优先用 Autodesk 安装器或卸载工具处理。",
+      "confidence": 0.96,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-fling-trainers",
+      "path_prefix": [
+        "C:\\FLiNGTrainers"
+      ],
+      "inherit_to_descendants": true,
+      "label": "FLiNG 游戏修改器工具",
+      "category": "游戏工具",
+      "owner": "用户安装的游戏工具",
+      "description": "游戏训练器/修改器程序集合，不属于系统文件。",
+      "risk": "High",
+      "advice": "是否保留由用户决定；退出游戏后整套核对，不要误当系统缓存。",
+      "confidence": 0.95,
+      "evidence": "顶层目录名 FLiNGTrainers 与该类游戏训练器常见命名一致；未运行或读取文件。"
+    },
+    {
+      "id": "generic-inetpub",
+      "path_prefix": [
+        "C:\\inetpub"
+      ],
+      "inherit_to_descendants": true,
+      "label": "IIS 网站与日志根目录",
+      "category": "网站服务数据",
+      "owner": "Microsoft IIS",
+      "description": "IIS 网站文件、日志或服务工作数据的默认根目录。",
+      "risk": "High",
+      "advice": "若不用 IIS，应先在 Windows 功能中关闭/卸载；网站内容先备份，禁止直接整目录删。",
+      "confidence": 1.0,
+      "evidence": "Microsoft IIS 固定默认路径 C:\\inetpub。"
+    },
+    {
+      "id": "generic-lenovo-root",
+      "path_prefix": [
+        "C:\\Lenovo"
+      ],
+      "inherit_to_descendants": true,
+      "label": "联想系统工具与设备服务数据",
+      "category": "电脑厂商数据",
+      "owner": "Lenovo",
+      "description": "联想 SmartEngine 等设备管理、驱动或系统优化组件数据。",
+      "risk": "High",
+      "advice": "从联想电脑管家/设备中心或卸载器管理，不手工删除服务目录。",
+      "confidence": 0.97,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-perflogs",
+      "path_prefix": [
+        "C:\\PerfLogs"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Windows 性能诊断日志",
+      "category": "系统诊断",
+      "owner": "Windows",
+      "description": "性能监视器和系统诊断产生的日志。",
+      "risk": "Medium",
+      "advice": "确认不再用于故障排查后，通过性能监视器或 Windows 清理入口处理。",
+      "confidence": 1.0,
+      "evidence": "Windows 固定 PerfLogs 目录。"
+    },
+    {
+      "id": "generic-root-temp",
+      "path_prefix": [
+        "C:\\Temp"
+      ],
+      "inherit_to_descendants": true,
+      "label": "系统盘临时中转目录",
+      "category": "临时与中转",
+      "owner": "多个应用/用户",
+      "description": "位于 C 盘根目录的临时工作区；名称不能保证所有内容都可再生。",
+      "risk": "Medium",
+      "advice": "关闭应用后按时间和占用生成 Preview；占用中或来源不明文件跳过。",
+      "confidence": 0.84,
+      "evidence": "依据固定路径 C:\\Temp；未读取文件内容。"
+    },
+    {
+      "id": "generic-root-tmp",
+      "path_prefix": [
+        "C:\\tmp"
+      ],
+      "inherit_to_descendants": true,
+      "label": "系统盘临时中转目录",
+      "category": "临时与中转",
+      "owner": "用户或开发工具",
+      "description": "系统盘根目录的 tmp 中转区；仅凭目录名不能确认内容可再生。",
+      "risk": "Medium",
+      "advice": "确认相关浏览器/Codex 任务已结束后按批次隔离；近期任务目录先保留。",
+      "confidence": 0.76,
+      "evidence": "内置通用规则：系统盘根目录名为 tmp。"
+    },
+    {
+      "id": "generic-wch-driver",
+      "path_prefix": [
+        "C:\\WCH.CN"
+      ],
+      "inherit_to_descendants": true,
+      "label": "沁恒 CH341 串口驱动安装包",
+      "category": "硬件驱动",
+      "owner": "WCH/沁恒微电子",
+      "description": "CH341 USB 转串口驱动安装与维护文件。",
+      "risk": "Medium",
+      "advice": "系统设备正常且已保存驱动来源后可归档；不要从 Windows DriverStore 手工删驱动。",
+      "confidence": 0.99,
+      "evidence": "内置通用规则：匹配常见 Windows 路径、应用目录名或公开目录结构。"
+    },
+    {
+      "id": "generic-ai-knowledge-base",
+      "inherit_to_descendants": true,
+      "label": "AI 知识库资料",
+      "category": "知识管理",
+      "owner": "用户",
+      "description": "用户整理的 AI 资料、笔记或知识库集合。",
+      "risk": "High",
+      "advice": "默认保留并备份；仅清理已确认的导出副本和可重建索引。",
+      "confidence": 0.95,
+      "evidence": "顶层目录名明确为“AI知识库”。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\AI知识库(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-baidu-downloads",
+      "inherit_to_descendants": true,
+      "label": "百度网盘下载文件",
+      "category": "下载与云盘",
+      "owner": "百度网盘/用户",
+      "description": "百度网盘客户端下载到本地的文件；可能是唯一离线副本。",
+      "risk": "High",
+      "advice": "先核对云端、同步状态和文件用途，再人工归档或删除。",
+      "confidence": 0.99,
+      "evidence": "百度网盘默认下载目录常用名称 BaiduNetdiskDownload。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\BaiduNetdiskDownload(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-driver-master",
+      "inherit_to_descendants": true,
+      "label": "驱动工具与系统修复数据",
+      "category": "驱动与修复工具",
+      "owner": "驱动管理工具（具体产品待确认）",
+      "description": "驱动管理或系统修复工具可能创建的数据目录。",
+      "risk": "High",
+      "advice": "先从对应驱动工具卸载或清理；系统修复未完成前不要删除。",
+      "confidence": 0.82,
+      "evidence": "内置通用规则：目录名 drvmaster 常见于驱动管理工具。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\drvmaster(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-feedback",
+      "inherit_to_descendants": true,
+      "label": "应用反馈与诊断数据",
+      "category": "诊断文件",
+      "owner": "具体应用待确认",
+      "description": "由 GUID 子目录组织的反馈、日志或诊断包，具体来源尚未确认。",
+      "risk": "Medium",
+      "advice": "若近期不排查问题，先在对应应用中确认；只做 Preview/隔离，不直接永久删除。",
+      "confidence": 0.72,
+      "evidence": "顶层名 Feedback，浅层子目录为 GUID；未读取文件内容。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\Feedback(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-secondary-programdata",
+      "inherit_to_descendants": true,
+      "generic_container": true,
+      "label": "非系统盘应用公共数据",
+      "category": "应用数据",
+      "owner": "已安装应用",
+      "description": "应用放到非系统盘的共享配置、缓存或运行数据。",
+      "risk": "High",
+      "advice": "先识别具体应用；从应用或卸载器处理，不整目录删除。",
+      "confidence": 0.94,
+      "evidence": "内置通用规则：非系统盘根目录名为 ProgramData。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\ProgramData(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-var-root",
+      "inherit_to_descendants": true,
+      "label": "类 Unix 应用运行与临时数据",
+      "category": "应用运行数据",
+      "owner": "具体应用待确认",
+      "description": "采用 var/tmp 结构的应用运行或临时数据，可能由开发工具、服务或移植软件创建。",
+      "risk": "Medium",
+      "advice": "先定位创建该目录的进程/应用；确认无任务运行后再 Preview。",
+      "confidence": 0.72,
+      "evidence": "内置通用规则：盘符根目录名为 var，符合类 Unix 应用目录惯例。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\var(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-wegame-apps",
+      "inherit_to_descendants": true,
+      "label": "WeGame 游戏安装库",
+      "category": "游戏安装数据",
+      "owner": "腾讯 WeGame",
+      "description": "WeGame 管理的游戏程序、补丁和资源库。",
+      "risk": "High",
+      "advice": "通过 WeGame 的游戏管理/卸载/移动功能处理，禁止手工删库目录。",
+      "confidence": 0.99,
+      "evidence": "WeGame 默认游戏库常用目录名 WeGameApps。",
+      "path_regex": "(?i)(?:(?:^[A-Z]:\\\\WeGameApps(?:\\\\|$)))"
+    },
+    {
+      "id": "generic-bingkolo-game",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\LocalLow\\bingkolo"
+      ],
+      "inherit_to_descendants": true,
+      "label": "《环行旅舍》游戏数据",
+      "category": "游戏数据",
+      "owner": "Bingkolo/对应游戏",
+      "description": "游戏的配置、存档、日志或资源索引。",
+      "risk": "High",
+      "advice": "先确认云存档和对应启动器；从游戏平台管理，禁止按大小自动删除。",
+      "confidence": 0.96,
+      "evidence": "浅层只读结构：bingkolo 下存在中文目录“环行旅舍”。"
+    },
+    {
+      "id": "generic-duowan-yy",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\duowan"
+      ],
+      "inherit_to_descendants": true,
+      "label": "YY/多玩游戏与客户端数据",
+      "category": "游戏数据",
+      "owner": "YY/多玩",
+      "description": "YY、yygame 等客户端配置、游戏数据或缓存。",
+      "risk": "High",
+      "advice": "先确认云存档和对应启动器；从游戏平台管理，禁止按大小自动删除。",
+      "confidence": 0.95,
+      "evidence": "浅层只读结构：duowan 下存在 yvl、yy、yygame。"
+    },
+    {
+      "id": "generic-t2gp-launcher",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Local\\T2GP Launcher"
+      ],
+      "inherit_to_descendants": true,
+      "label": "T2GP 游戏启动器程序与更新数据",
+      "category": "游戏数据",
+      "owner": "T2GP Launcher",
+      "description": "启动器多版本程序、pcr 组件和更新目录。",
+      "risk": "High",
+      "advice": "先确认云存档和对应启动器；从游戏平台管理，禁止按大小自动删除。",
+      "confidence": 0.94,
+      "evidence": "浅层只读结构：含 app-版本号、pcr-版本号和 upd。"
+    },
+    {
+      "id": "generic-kr-launcher",
+      "path_prefix": [
+        "%USERPROFILE%\\AppData\\Roaming\\KRLauncher"
+      ],
+      "inherit_to_descendants": true,
+      "label": "KRLauncher 游戏启动器数据",
+      "category": "游戏数据",
+      "owner": "KRLauncher/具体游戏待确认",
+      "description": "游戏启动器配置与 G152 标识的数据；具体游戏仍待确认。",
+      "risk": "High",
+      "advice": "先确认云存档和对应启动器；从游戏平台管理，禁止按大小自动删除。",
+      "confidence": 0.82,
+      "evidence": "浅层只读结构：KRLauncher 下存在 G152。"
+    },
+    {
+      "id": "generic-bun-install-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\.bun\\install\\cache"
+      ],
+      "path_contains": [
+        "\\.bun\\install\\cache"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Bun 软件包下载缓存",
+      "category": "开发依赖缓存",
+      "owner": "Bun",
+      "description": "Bun 安装/下载的软件包缓存，可重新获取。",
+      "risk": "Medium",
+      "advice": "通过 Bun 自带缓存命令处理；清理后首次安装会重新下载。",
+      "confidence": 0.98,
+      "evidence": "Bun 标准 .bun\\install\\cache 路径。"
+    },
+    {
+      "id": "generic-claude-plugin-cache",
+      "path_prefix": [
+        "%USERPROFILE%\\.claude\\plugins\\cache"
+      ],
+      "path_contains": [
+        "\\.claude\\plugins\\cache"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Claude 插件缓存",
+      "category": "开发工具缓存",
+      "owner": "Claude 工具",
+      "description": "Claude 工具下载或生成的插件缓存。",
+      "risk": "Medium",
+      "advice": "关闭相关工具并确认插件可重新获取后，通过插件管理流程处理。",
+      "confidence": 0.94,
+      "evidence": "本机 .claude\\plugins\\cache 固定上下文。"
+    },
+    {
+      "id": "generic-telegram-tdata",
+      "path_contains": [
+        "\\Telegram Desktop\\tdata"
+      ],
+      "inherit_to_descendants": true,
+      "label": "Telegram 账号会话与媒体数据",
+      "category": "聊天与社交",
+      "owner": "Telegram",
+      "description": "tdata 保存登录会话、账号状态、配置和媒体缓存；其中部分内容不是普通缓存。",
+      "risk": "High",
+      "advice": "从 Telegram 设置清媒体缓存；禁止整删 tdata 或外传。",
+      "confidence": 1.0,
+      "evidence": "Telegram Desktop 标准 tdata 目录结构。",
+      "path_regex": "(?i)(?:(?:(?:^|\\\\)tdata(?:\\\\|$)))"
+    }
+  ]
+}
