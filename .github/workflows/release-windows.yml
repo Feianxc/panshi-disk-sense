@@ -23,6 +23,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: requirements-build.txt
 
       - name: Install build dependencies
         shell: pwsh
@@ -116,3 +117,4 @@ jobs:
           else {
             gh release create $tag @assets --title "盘识 v$version" --notes-file $notes
           }
+
