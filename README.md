@@ -23,9 +23,9 @@
 
 在 GitHub 的 [Releases](https://github.com/Feianxc/panshi-disk-sense/releases) 下载：
 
-Release 页面会显示中文标签“盘识 v1.1.0 · Windows x64 单文件版”，对应下载文件：
+Release 页面会显示中文标签“盘识 v1.1.1 · Windows x64 单文件版”，对应下载文件：
 
-`Panshi-v1.1.0-windows-x64.exe`
+`Panshi-v1.1.1-windows-x64.exe`
 
 GitHub 会清理发布资产文件名中的非 ASCII 字符，因此公开下载名使用 `Panshi`；本地构建产物和中文项目目录仍使用“盘识”。
 
@@ -68,8 +68,8 @@ python -m pip install -r requirements-build.txt
 产物：
 
 ```text
-release\盘识-v1.1.0-windows-x64.exe
-release\盘识-v1.1.0-windows-x64.exe.sha256.txt
+release\盘识-v1.1.1-windows-x64.exe
+release\盘识-v1.1.1-windows-x64.exe.sha256.txt
 ```
 
 ## 它如何判断目录
