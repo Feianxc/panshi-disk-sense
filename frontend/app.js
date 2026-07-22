@@ -28,6 +28,7 @@
     directoryVisibleLimit: 240,
     directorySearchTimer: null,
     cleanupPreview: null,
+    inspectorReturnFocus: null,
     executions: [],
     view: "overview",
     pollTimer: null,
@@ -130,6 +131,14 @@
   function basename(path) {
     const parts = String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/);
     return parts.pop() || path || "[未知目录]";
+  }
+
+  function shortDirectoryPath(item) {
+    const raw = String(item?.path || item?.displayName || item?.name || "[未知目录]").replace(/[\\/]+$/, "");
+    const parts = raw.split(/[\\/]/).filter(Boolean);
+    if (parts.length <= 1) return parts[0] || raw;
+    if (parts.length === 2 && /:$/.test(parts[0])) return parts.join("\\");
+    return `…\\${parts.slice(-2).join("\\")}`;
   }
 
   function normalizeDriveId(value) {
@@ -279,6 +288,7 @@
   }
 
   function setView(view, focusMain = false) {
+    if (view !== state.view) closeInspectorDrawer(false);
     state.view = view;
     $$("[data-view]").forEach((section) => {
       const active = section.dataset.view === view;
@@ -387,11 +397,16 @@
     left.append(statusLine, element("p", "drive-meta", `${recommendation} 当前可用 ${formatBytes(drive.free_bytes)}。`));
     const coverage = state.report?.semantic_coverage;
     if (coverage) {
-      left.append(element(
-        "p",
-        "coverage-line",
-        `本次已解释 ${Number(coverage.recognized_percent || 0).toFixed(1)}% 的大目录；一级目录空间覆盖 ${Number(coverage.top_level_space_coverage_percent || 0).toFixed(1)}%。`,
-      ));
+      const details = element("details", "coverage-details");
+      details.append(
+        element("summary", "", "扫描说明"),
+        element(
+          "p",
+          "coverage-line",
+          `已解释 ${Number(coverage.recognized_percent || 0).toFixed(1)}% 的大目录；一级目录空间覆盖 ${Number(coverage.top_level_space_coverage_percent || 0).toFixed(1)}%。`,
+        ),
+      );
+      left.append(details);
     }
 
     const right = element("div");
@@ -410,7 +425,7 @@
   function renderStrata() {
     const container = $("#strataScale");
     container.replaceChildren();
-    const rows = topLevelDirectories(8);
+    const rows = topLevelDirectories(5);
     if (!rows.length) {
       container.append(element("div", "strata-empty", "等待扫描"));
       return;
@@ -427,9 +442,14 @@
       button.style.flexGrow = String(Math.max(size / total * 100, 5));
       button.style.setProperty("--layer-alpha", String((0.09 + (size / maxSize) * 0.14).toFixed(2)));
       button.setAttribute("role", "listitem");
-      button.setAttribute("aria-label", `${semantic.label}，${formatBytes(size)}，打开判断依据`);
-      button.append(element("span", "", semantic.label), element("small", "", formatBytes(size, 1)));
-      button.addEventListener("click", () => selectDirectory(row));
+      button.setAttribute("aria-label", `第 ${index + 1} 名，${semantic.label}，${formatBytes(size)}，打开目录详情`);
+      const label = element("span", "strata-label");
+      label.append(
+        element("b", "strata-rank", String(index + 1).padStart(2, "0")),
+        element("span", "", semantic.label),
+      );
+      button.append(label, element("small", "", formatBytes(size, 1)));
+      button.addEventListener("click", () => selectDirectory(row, button));
       container.append(button);
     });
   }
@@ -445,24 +465,49 @@
     return state.suggestions.find((row) => String(row.path || "").toLowerCase() === path) || null;
   }
 
+  function directoryActionStatus(item, semantic) {
+    const suggestion = suggestionForDirectory(item);
+    const action = String(suggestion?.action || "").toLowerCase();
+    const risk = normalizedRisk(suggestion?.risk || semantic.risk);
+    const advice = String(suggestion?.instructions || semantic.advice || "");
+    const context = `${semantic.category || ""} ${semantic.owner || ""} ${advice}`;
+    const unknown = semantic.ai_eligible || semantic.evidence.length === 0 || semantic.confidence < .45;
+
+    if (suggestion?.executable) return "可隔离";
+    if (/system|windows/.test(action)) return "用 Windows 清理";
+    if (/app[_-]?managed|application/.test(action)) return "在应用中处理";
+    if (/quarantine|cleanup|cache/.test(action)) return risk === "Low" ? "可核对清理" : "需确认";
+    if (/manual|review|archive|organize/.test(action)) {
+      return /整理|归档|转移|盘点|重复文件/.test(advice) ? "只建议整理" : "需确认";
+    }
+
+    if (unknown) return "先确认用途";
+    if (/(Windows|系统管理|系统缓存)/i.test(context) && /(临时文件|存储感知|磁盘清理|Windows.*清理|系统入口)/i.test(context)) return "用 Windows 清理";
+    if (/(应用内|客户端|微信|设置\s*[→>-]\s*应用|卸载|软件)/i.test(context)) return "在应用中处理";
+    if (risk === "Low") return "可核对清理";
+    if (/整理|归档|转移|盘点|重复文件/.test(context)) return "只建议整理";
+    if (/不要直接|禁止直接|不可直接|不能直接|不要[^。；]*删除/.test(advice) || risk === "High") return "不要直接删";
+    return "需确认";
+  }
+
   function createDirectoryRow(item, compact = false) {
     const semantic = semanticOf(item);
-    const confidence = confidenceInfo(semantic.confidence);
     const risk = riskInfo(semantic.risk, semantic);
     const size = Number(item.size_bytes || item.logicalBytes || 0);
+    const actionStatus = directoryActionStatus(item, semantic);
     const row = element("article", `directory-row${compact ? " is-compact" : ""}`);
     row.dataset.directoryId = directoryId(item);
     row.dataset.risk = risk.risk;
     row.tabIndex = 0;
-    row.setAttribute("aria-label", `${semantic.label}，原名 ${item.name || item.displayName || basename(item.path)}，${formatBytes(size)}，${risk.label}`);
+    row.setAttribute("role", "button");
+    row.setAttribute("aria-haspopup", "dialog");
+    row.setAttribute("aria-label", `${semantic.label}，${shortDirectoryPath(item)}，${formatBytes(size)}，${actionStatus}`);
     row.classList.toggle("is-active", directoryId(item) === state.selectedDirectoryId);
-    row.addEventListener("click", (event) => {
-      if (!event.target.closest("button, input, a")) selectDirectory(item);
-    });
+    row.addEventListener("click", () => selectDirectory(item, row));
     row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        selectDirectory(item);
+        selectDirectory(item, row);
       }
     });
     row.addEventListener("mouseenter", () => highlightStrata(directoryId(item), true));
@@ -470,43 +515,12 @@
 
     const main = element("div", "directory-row-main");
     const titleLine = element("div", "directory-title-line");
-    titleLine.append(element("h3", "", semantic.label), element("span", "directory-size", formatBytes(size)));
-    const originalName = item.name || item.displayName || basename(item.path);
-    const path = element("code", "directory-path", item.path || originalName);
-    path.title = item.path || originalName;
-
-    const meta = element("div", "directory-meta");
-    meta.append(
-      createBadge("confidence-badge", confidence.label, { level: confidence.level }),
-      createBadge("source-badge", semantic.method || "暂无可靠依据"),
-      createBadge("risk-badge", risk.label, { risk: risk.risk }),
-    );
-    const evidence = element("p", "evidence-summary");
-    evidence.append(element("strong", "", "依据："), document.createTextNode(evidenceSummary(semantic)));
-    main.append(titleLine, path, meta, evidence);
-
-    const actions = element("div", "directory-actions");
-    const evidenceButton = element("button", "row-action", "查看依据");
-    evidenceButton.type = "button";
-    evidenceButton.addEventListener("click", () => selectDirectory(item));
-    actions.append(evidenceButton);
-
-    if (!compact) {
-      const suggestion = suggestionForDirectory(item);
-      if (suggestion) {
-        const selected = state.selectedSuggestions.has(String(suggestion.id));
-        const button = element("button", `row-action${selected ? " is-selected" : ""}`, selected ? "已加入清理清单" : "加入清理清单");
-        button.type = "button";
-        button.addEventListener("click", () => toggleSuggestion(String(suggestion.id)));
-        actions.append(button);
-      } else if (semantic.ai_eligible || semantic.evidence.length === 0) {
-        const aiButton = element("button", "row-action", "智能解释");
-        aiButton.type = "button";
-        aiButton.addEventListener("click", () => requestAiExplanation(item));
-        actions.append(aiButton);
-      }
-    }
-    row.append(main, actions);
+    titleLine.append(element("h3", "", semantic.label));
+    const path = element("code", "directory-path", shortDirectoryPath(item));
+    const conclusion = element("p", "directory-conclusion", actionStatus);
+    conclusion.dataset.risk = risk.risk;
+    main.append(titleLine, path, conclusion);
+    row.append(main, element("span", "directory-size", formatBytes(size)));
     return row;
   }
 
@@ -518,9 +532,9 @@
   function renderOverviewDirectories() {
     const container = $("#overviewDirectoryList");
     container.replaceChildren();
-    const rows = topLevelDirectories(6);
+    const rows = topLevelDirectories(5);
     if (!rows.length) {
-      container.append(createEmptyState("还没有目录结果", "选择磁盘开始扫描。扫描不会自动删除任何文件。", "开始扫描", startScan));
+      container.append(createEmptyState("还没有目录结果", "选择磁盘开始扫描。", "开始扫描", startScan));
       return;
     }
     rows.forEach((row) => container.append(createDirectoryRow(row, true)));
@@ -550,14 +564,20 @@
     container.replaceChildren();
     const rows = filteredDirectories();
     const visibleRows = rows.slice(0, state.directoryVisibleLimit);
-    let resultText = rows.length > visibleRows.length
+    const resultText = rows.length > visibleRows.length
       ? `${rows.length} 个目录 · 已显示 ${visibleRows.length}`
       : `${rows.length} 个目录`;
     const omitted = Number(state.report?.directory_display?.omitted_directory_count || 0);
+    const resultCount = $("#directoryResultCount");
+    resultCount.textContent = resultText;
     if (state.directoryFilter === "all" && !state.directorySearch.trim() && omitted > 0) {
-      resultText += ` · ${omitted} 个小型或深层目录仅计入容量`;
+      const omittedDetail = `另有 ${omitted} 个小型或深层目录仅计入容量`;
+      resultCount.title = omittedDetail;
+      resultCount.setAttribute("aria-label", `${resultText}。${omittedDetail}`);
+    } else {
+      resultCount.removeAttribute("title");
+      resultCount.removeAttribute("aria-label");
     }
-    $("#directoryResultCount").textContent = resultText;
     if (!rows.length) {
       container.append(createEmptyState(
         state.report ? "没有符合当前筛选的目录" : "选择一个磁盘开始扫描",
@@ -606,12 +626,38 @@
     renderDirectories();
   }
 
-  function selectDirectory(item) {
+  function selectDirectory(item, trigger = document.activeElement) {
     state.selectedDirectoryId = directoryId(item);
+    if (trigger instanceof HTMLElement && !trigger.closest("#inspector")) {
+      state.inspectorReturnFocus = trigger;
+    }
     renderInspector(item);
     renderStrata();
     $$(".directory-row").forEach((row) => row.classList.toggle("is-active", row.dataset.directoryId === state.selectedDirectoryId));
-    $("#inspector").classList.add("is-open");
+    const inspector = $("#inspector");
+    inspector.classList.add("is-open");
+    inspector.setAttribute("aria-hidden", "false");
+    const scrim = $(".inspector-scrim");
+    scrim.hidden = false;
+    scrim.tabIndex = 0;
+    document.body.classList.add("inspector-open");
+    window.requestAnimationFrame(() => $("#closeInspector").focus({ preventScroll: true }));
+  }
+
+  function closeInspectorDrawer(restoreFocus = true) {
+    const inspector = $("#inspector");
+    if (!inspector || !inspector.classList.contains("is-open")) return;
+    inspector.classList.remove("is-open");
+    inspector.setAttribute("aria-hidden", "true");
+    const scrim = $(".inspector-scrim");
+    if (scrim) {
+      scrim.hidden = true;
+      scrim.tabIndex = -1;
+    }
+    document.body.classList.remove("inspector-open");
+    if (restoreFocus && state.inspectorReturnFocus?.isConnected) {
+      state.inspectorReturnFocus.focus({ preventScroll: true });
+    }
   }
 
   function renderInspector(item) {
@@ -621,24 +667,40 @@
     const confidence = confidenceInfo(semantic.confidence);
     const risk = riskInfo(semantic.risk, semantic);
 
-    container.append(element("h3", "", semantic.label));
-    const path = element("code", "inspector-path", item.path || item.displayName || item.name || "[未知目录]");
-    container.append(path);
-
-    const badges = element("div", "inspector-badges");
-    badges.append(
-      createBadge("confidence-badge", confidence.label, { level: confidence.level }),
-      createBadge("source-badge", semantic.method),
-      createBadge("risk-badge", risk.label, { risk: risk.risk }),
+    container.append(
+      element("h3", "", semantic.label),
+      element("p", "inspector-size", formatBytes(Number(item.size_bytes || item.logicalBytes || 0))),
     );
-    container.append(badges);
+    const conclusion = element("p", "inspector-conclusion", semantic.advice);
+    conclusion.dataset.risk = risk.risk;
+    container.append(conclusion);
 
     const meaning = element("section", "inspector-section");
     meaning.append(element("h3", "", "这是什么"), element("p", "", semantic.description));
     container.append(meaning);
 
-    const evidenceSection = element("section", "inspector-section");
-    evidenceSection.append(element("h3", "", "根据什么判断"));
+    const facts = element("details", "inspector-details");
+    facts.append(element("summary", "", "目录与识别信息"));
+    const factList = element("dl", "inspector-facts");
+    [
+      ["详细路径", item.path || item.displayName || item.name || "[未知目录]"],
+      ["识别来源", semantic.method || "暂无可靠依据"],
+      ["识别把握", confidence.label],
+      ["类别 / 归属", `${semantic.category} / ${semantic.owner}`],
+      ["规则编号", semantic.rule_id || "unclassified"],
+    ].forEach(([label, value], index) => {
+      const row = element("div");
+      const data = index === 0 || index === 4 ? element("code", "inspector-path", value) : document.createTextNode(value);
+      const dd = element("dd");
+      dd.append(data);
+      row.append(element("dt", "", label), dd);
+      factList.append(row);
+    });
+    facts.append(factList);
+    container.append(facts);
+
+    const evidenceSection = element("details", "inspector-details");
+    evidenceSection.append(element("summary", "", `判断依据（${semantic.evidence.length}）`));
     const evidenceList = element("ul", "evidence-list");
     if (semantic.evidence.length) {
       semantic.evidence.forEach((row) => {
@@ -654,11 +716,17 @@
     evidenceSection.append(evidenceList);
     container.append(evidenceSection);
 
-    const advice = element("section", "inspector-section");
-    advice.append(element("h3", "", "处理建议"), element("p", "", semantic.advice));
-    advice.append(element("div", "boundary-note", "识别把握 ≠ 清理安全性。AI 只能补充解释，不能授权删除。"));
-    if (semantic.privacy_note) advice.append(element("p", "privacy-footnote", semantic.privacy_note));
-    container.append(advice);
+    const boundary = element("details", "inspector-details");
+    boundary.open = true;
+    boundary.append(element("summary", "", "处理与安全边界"));
+    const boundaryContent = element("div", "inspector-section");
+    boundaryContent.append(
+      element("p", "", semantic.advice),
+      element("div", "boundary-note", "识别把握不等于清理安全性。AI 只能补充解释，不能授权清理。"),
+    );
+    if (semantic.privacy_note) boundaryContent.append(element("p", "privacy-footnote", semantic.privacy_note));
+    boundary.append(boundaryContent);
+    container.append(boundary);
 
     if (semantic.ai_eligible || semantic.evidence.length === 0) {
       const aiButton = element("button", "button button-secondary", "用智能解释补充判断");
@@ -687,8 +755,10 @@
   }
 
   function cleanupPreviewBlockReason() {
-    return state.report?.execution_context?.reason
-      || "这是历史报告，只能查看；请重新扫描当前磁盘状态后再生成清理 Preview。";
+    const reason = state.report?.execution_context?.reason;
+    return reason
+      ? String(reason).replace(/\s*\bpreview\b\s*/gi, "清理预览")
+      : "这是历史报告，只能查看；请重新扫描当前磁盘状态后再生成清理预览。";
   }
 
   function updateCounts() {
@@ -698,12 +768,23 @@
     const historicalReadOnly = isHistoricalReportReadOnly();
     button.disabled = count === 0 || historicalReadOnly;
     if (historicalReadOnly) {
-      button.title = "历史报告不能生成 Preview，请先重新扫描。";
+      button.title = "历史报告不能生成清理预览，请先重新扫描。";
       button.setAttribute("aria-describedby", "cleanupHistoryNotice");
     } else {
       button.removeAttribute("title");
       button.removeAttribute("aria-describedby");
     }
+    updateCleanupSteps();
+  }
+
+  function updateCleanupSteps() {
+    const selected = state.selectedSuggestions.size > 0;
+    const previewReady = Boolean(state.cleanupPreview);
+    $$('[data-cleanup-step]').forEach((step) => {
+      const name = step.dataset.cleanupStep;
+      step.classList.toggle("is-current", (!selected && name === "select") || (selected && !previewReady && name === "impact") || (previewReady && name === "confirm"));
+      step.classList.toggle("is-complete", (selected && name === "select") || (previewReady && name === "impact"));
+    });
   }
 
   function toggleSuggestion(id, checked) {
@@ -766,7 +847,7 @@
     if (historicalReadOnly) {
       checkbox.setAttribute("aria-label", `${suggestion.name || semanticOf(suggestion).label}（历史报告只读，请先重新扫描）`);
       row.setAttribute("aria-disabled", "true");
-      row.title = "历史报告中的建议不能直接生成 Preview，请先重新扫描。";
+      row.title = "历史报告中的建议不能直接生成清理预览，请先重新扫描。";
     }
     checkbox.addEventListener("change", () => toggleSuggestion(id, checkbox.checked));
 
@@ -792,20 +873,22 @@
   }
 
   function renderPreviewTicket() {
+    const ticket = $("#previewTicket");
     const title = $("#previewTitle");
     const content = $("#previewContent");
     content.replaceChildren();
     if (isHistoricalReportReadOnly()) {
-      title.textContent = "历史报告 · 只读";
-      content.append(element("p", "boundary-note", cleanupPreviewBlockReason()));
+      ticket.hidden = true;
+      title.textContent = "历史报告（只读）";
       return;
     }
     const preview = state.cleanupPreview;
     if (!preview) {
-      title.textContent = "等待 Preview";
-      content.append(element("p", "muted", state.selectedSuggestions.size ? "已选择项目。点击“生成 Preview”核对阻塞项、预计大小和确认短语。" : "选择候选后生成只读预览。Preview 本身不会移动或删除文件。"));
+      ticket.hidden = true;
+      title.textContent = "清理预览";
       return;
     }
+    ticket.hidden = false;
 
     const previewId = preview.preview_id || preview.planId || preview.id || "preview";
     const items = Array.isArray(preview.items) ? preview.items : Array.isArray(preview.actions) ? preview.actions : [];
@@ -818,7 +901,7 @@
     const selectedCount = Number(preview.selected_count ?? state.selectedSuggestions.size);
     const phrase = String(preview.confirmation_phrase || preview.confirmationPhrase || `确认隔离 ${executableCount} 项`);
 
-    title.textContent = `Preview · ${previewId.slice(0, 12)}`;
+    title.textContent = "预览已生成";
     const summary = element("dl", "ticket-summary");
     [
       ["已选择", `${selectedCount} 项`],
@@ -834,6 +917,10 @@
     });
     content.append(summary);
 
+    const technical = element("details", "technical-details");
+    technical.append(element("summary", "", "技术编号"), element("code", "", previewId));
+    content.append(technical);
+
     if (items.length) {
       content.append(element("h3", "", "可执行项目"));
       const list = element("ul", "preview-item-list");
@@ -845,7 +932,7 @@
       const list = element("ul", "blocker-list");
       blockers.forEach((item) => list.append(element("li", "", item.reason || item.reasonZh || item.message || "该项不能由工具自动处理。")));
       content.append(list);
-      content.append(element("p", "boundary-note", "Preview 含阻塞项，整张票据不会执行。请移除阻塞项后重新生成。"));
+      content.append(element("p", "boundary-note", "清理预览含阻塞项，本次不会执行。请移除阻塞项后重新生成。"));
       return;
     }
 
@@ -868,7 +955,7 @@
     input.type = "text";
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.setAttribute("aria-label", "输入 Preview 确认短语");
+      input.setAttribute("aria-label", "输入清理预览确认短语");
     label.append(copy, input);
     content.append(label);
 
@@ -901,11 +988,13 @@
             body: { selected_ids: [...state.selectedSuggestions] },
           });
       renderPreviewTicket();
-      toast("Preview 已生成，没有执行任何文件操作。");
+      updateCleanupSteps();
+      $("#previewTicket").focus({ preventScroll: false });
+      toast("预览已生成。");
     } catch (error) {
-      showNotice("Preview 未生成", `${errorMessage(error)} 没有文件被移动或删除。`, "error");
+      showNotice("清理预览未生成", `${errorMessage(error)} 没有文件被移动或删除。`, "error");
     } finally {
-      button.textContent = "生成 Preview";
+      button.textContent = "生成预览";
       updateCounts();
     }
   }
@@ -914,7 +1003,7 @@
     const content = element("div");
     content.append(
       element("p", "", "这一步会把白名单内的低风险缓存移动到隔离区。占用中的文件会跳过，不会强制关闭应用。"),
-      element("p", "boundary-note", "隔离是可逆操作，但同盘隔离不会立即释放空间。执行后请在“回滚与记录”查看逐项结果。"),
+      element("p", "boundary-note", "隔离是可逆操作，但同盘隔离不会立即释放空间。执行后请在“隔离记录”查看逐项结果。"),
     );
     showDialog({
       kicker: "执行前最后核对",
@@ -955,7 +1044,7 @@
     const container = $("#historyList");
     container.replaceChildren();
     if (!state.executions.length) {
-      container.append(createEmptyState("还没有可恢复的操作", "只有通过“先隔离”移动的项目才会出现在这里。Preview 不会产生回滚记录。", "查看清理建议", () => setView("cleanup", true)));
+      container.append(createEmptyState("还没有隔离记录", "只有实际隔离过的项目才会出现在这里；清理预览不会产生记录。", "查看清理项目", () => setView("cleanup", true)));
       return;
     }
     state.executions.forEach((execution) => container.append(createHistoryRow(execution)));
@@ -969,8 +1058,7 @@
     const rolledBack = Boolean(execution.rolled_back || execution.rollback_result);
     const row = element("article", "history-row");
     const copy = element("div");
-    copy.append(element("h2", "", rolledBack ? "隔离批次 · 已回滚" : "隔离批次 · 可恢复"));
-    copy.append(element("div", "history-id", executionId));
+    copy.append(element("h2", "", rolledBack ? "隔离批次 · 已恢复" : "隔离批次 · 可恢复"));
     const meta = element("div", "history-meta");
     meta.append(
       element("span", "", `隔离 ${formatBytes(movedBytes)}`),
@@ -979,8 +1067,11 @@
       element("span", "", formatDate(execution.created_at || execution.createdAt || Date.now())),
     );
     copy.append(meta);
+    const technical = element("details", "technical-details history-technical");
+    technical.append(element("summary", "", "技术编号"), element("code", "history-id", executionId));
+    copy.append(technical);
     const actions = element("div", "history-actions");
-    const button = element("button", "button button-secondary", rolledBack ? "已回滚" : "恢复到原位置");
+    const button = element("button", "button button-secondary", rolledBack ? "已恢复" : "恢复到原位置");
     button.type = "button";
     button.disabled = rolledBack || !executionId.startsWith("exec-");
     button.addEventListener("click", () => confirmRollback(execution));
@@ -997,7 +1088,7 @@
       element("p", "boundary-note", "如果原位置已有同名文件，盘识会拒绝覆盖并保留两边文件。"),
     );
     showDialog({
-      kicker: "回滚确认",
+      kicker: "恢复确认",
       title: "恢复隔离文件",
       content,
       confirmLabel: "恢复到原位置",
@@ -1018,9 +1109,9 @@
       execution.rolled_back = true;
       execution.rollback_result = result;
       renderHistory();
-      showNotice("回滚已完成", `已恢复 ${Number(result.restored_files || 0)} 个文件，共 ${formatBytes(result.restored_bytes)}。${result.failures?.length || 0} 个项目未覆盖。`, result.failures?.length ? "warning" : "success");
+      showNotice("恢复已完成", `已恢复 ${Number(result.restored_files || 0)} 个文件，共 ${formatBytes(result.restored_bytes)}。${result.failures?.length || 0} 个项目未覆盖。`, result.failures?.length ? "warning" : "success");
     } catch (error) {
-      showNotice("回滚未完成", `${errorMessage(error)} 已有同名文件不会被覆盖。`, "error");
+      showNotice("恢复未完成", `${errorMessage(error)} 已有同名文件不会被覆盖。`, "error");
     }
   }
 
@@ -1203,9 +1294,10 @@
 
   async function startScan() {
     if (!state.scanDrives.size) {
-      showNotice("没有选择磁盘", "请先在左侧选择至少一个扫描范围。没有文件被改动。", "warning");
+      showNotice("没有选择磁盘", "请先在扫描控制条选择至少一个磁盘。没有文件被改动。", "warning");
       return;
     }
+    if (state.view !== "overview") setView("overview", true);
     hideNotice();
     const button = $("#scanButton");
     button.dataset.busy = "true";
@@ -1457,8 +1549,10 @@
     $("#openCleanupButton").addEventListener("click", () => setView("cleanup", true));
     $("#previewCleanupButton").addEventListener("click", createCleanupPreview);
     $("#dismissNotice").addEventListener("click", hideNotice);
-    $("#closeInspector").addEventListener("click", () => $("#inspector").classList.remove("is-open"));
+    $("#closeInspector").addEventListener("click", () => closeInspectorDrawer(true));
+    $(".inspector-scrim").addEventListener("click", () => closeInspectorDrawer(true));
     $("#activeDriveSelect").addEventListener("change", (event) => {
+      closeInspectorDrawer(false);
       state.selectedDrive = normalizeDriveId(event.target.value);
       state.selectedDirectoryId = null;
       state.directoryVisibleLimit = 240;
@@ -1496,13 +1590,13 @@
     $$("[data-help='strata']").forEach((button) => button.addEventListener("click", () => {
       const content = element("div");
       content.append(
-        element("p", "", "盘层尺把当前磁盘的主要目录按逻辑大小堆叠，便于快速定位最大占用。"),
+        element("p", "", "空间分布把当前磁盘的五个主要目录按容量排名，便于快速定位最大占用。"),
         element("p", "boundary-note", "它不是硬盘物理扇区图，也不代表文件在磁盘上的真实排列。目录合计还可能受硬链接、压缩文件和扫描权限影响。"),
       );
-      showDialog({ kicker: "图表说明", title: "盘层尺表示什么", content });
+      showDialog({ kicker: "图表说明", title: "空间分布表示什么", content });
     }));
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") $("#inspector").classList.remove("is-open");
+      if (event.key === "Escape") closeInspectorDrawer(true);
     });
   }
 

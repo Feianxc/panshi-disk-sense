@@ -14,8 +14,8 @@
 - **本地优先**：扫描、规则匹配和报告均保存在本机；
 - **默认只读**：清理执行和 AI 均默认关闭；
 - **风险分层**：Low / Medium / High 与执行权限相互独立；
-- **可回滚设计**：候选先生成 Preview，低风险内容只允许隔离，不直接永久删除；
-- **近期文件保护**：最近 7 天有变化、时间未知或扫描不完整的目录只提示，不执行；Preview 与执行前都会重新核验；
+- **可恢复设计**：候选先生成清理预览，低风险内容只允许隔离，不直接永久删除；
+- **近期文件保护**：最近 7 天有变化、时间未知或扫描不完整的目录只提示，不执行；清理预览与执行前都会重新核验；
 - **大盘优化**：`os.scandir`、O(n) 聚合、双盘受控并行、搜索防抖和分批渲染；
 - **隐私边界**：不读取文件内容，不把完整路径或文件名列表发送给 AI。
 
@@ -23,9 +23,9 @@
 
 在 GitHub 的 [Releases](https://github.com/Feianxc/panshi-disk-sense/releases) 下载：
 
-Release 页面会显示中文标签“盘识 v1.0.0 · Windows x64 单文件版”，对应下载文件：
+Release 页面会显示中文标签“盘识 v1.1.0 · Windows x64 单文件版”，对应下载文件：
 
-`Panshi-v1.0.0-windows-x64.exe`
+`Panshi-v1.1.0-windows-x64.exe`
 
 GitHub 会清理发布资产文件名中的非 ASCII 字符，因此公开下载名使用 `Panshi`；本地构建产物和中文项目目录仍使用“盘识”。
 
@@ -68,8 +68,8 @@ python -m pip install -r requirements-build.txt
 产物：
 
 ```text
-release\盘识-v1.0.0-windows-x64.exe
-release\盘识-v1.0.0-windows-x64.exe.sha256.txt
+release\盘识-v1.1.0-windows-x64.exe
+release\盘识-v1.1.0-windows-x64.exe.sha256.txt
 ```
 
 ## 它如何判断目录
@@ -101,10 +101,10 @@ DeepSeek 默认关闭。若需启用，请编辑本地 `settings.json`：
 
 - 不自动处理 Windows、Program Files、ProgramData、Recovery、微信、项目目录、Codex 会话和 Git 数据；
 - `cleanup.execution_enabled` 缺失或为 `false` 时拒绝执行；
-- Preview 含阻塞项时整张票据不可执行；
-- 重启后加载的历史报告只能查看，必须重新扫描才能生成 Preview；
+- 清理预览含阻塞项时整批不可执行；
+- 重启后加载的历史报告只能查看，必须重新扫描才能生成清理预览；
 - 最近 7 天有变化、时间未知或扫描不完整的候选不能执行；
-- Preview 后来源目录发生变化时，执行会立即拒绝；
+- 清理预览后来源目录发生变化时，执行会立即拒绝；
 - 同盘隔离不会虚报可释放空间；
 - 不绕过 Windows 权限、UAC 或系统保护目录。
 
@@ -123,7 +123,7 @@ python -m unittest discover -s tests -v
 
 ```text
 盘识-磁盘空间分析工具/
-├─ backend/                 扫描、语义、建议、Preview 与本地 API
+├─ backend/                 扫描、语义、建议、清理预览与本地 API
 ├─ frontend/                原生 HTML/CSS/JavaScript 界面
 ├─ data/                    默认知识库和安全配置
 ├─ tests/                   自动化测试

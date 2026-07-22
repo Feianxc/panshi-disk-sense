@@ -4,23 +4,47 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#F2F6F7">
-  <title>盘识 · 看懂空间，再决定清理</title>
+  <meta name="theme-color" content="#EEF2F3">
+  <title>盘识 · 磁盘空间分析</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
 
   <div class="app-shell" id="appShell">
-    <header class="topbar">
-      <div class="brand-lockup" aria-label="盘识 Disk Sense">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="brand-lockup" aria-label="盘识">
         <span class="brand-glyph" aria-hidden="true"><i></i><i></i><i></i></span>
         <div>
           <span class="brand-name">盘识</span>
-          <span class="brand-tagline">看懂空间，再决定清理。</span>
+          <span class="brand-tagline">本地磁盘管家</span>
         </div>
       </div>
 
+      <nav class="primary-nav" aria-label="主导航">
+        <button class="nav-item is-active" type="button" data-view-target="overview" aria-current="page">
+          <span class="nav-mark" aria-hidden="true"></span><span>占用</span>
+        </button>
+        <button class="nav-item" type="button" data-view-target="directories">
+          <span class="nav-mark" aria-hidden="true"></span><span>目录</span>
+        </button>
+        <button class="nav-item" id="openCleanupButton" type="button" data-view-target="cleanup">
+          <span class="nav-mark" aria-hidden="true"></span><span>清理</span>
+          <span class="nav-count" id="navCleanupCount">0</span>
+        </button>
+        <button class="nav-item" type="button" data-view-target="history">
+          <span class="nav-mark" aria-hidden="true"></span><span>记录</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-selection" aria-live="polite">
+        <span>清理清单</span>
+        <strong id="cleanupCount">0</strong>
+      </div>
+    </aside>
+
+    <header class="topbar">
+      <span class="mobile-brand" aria-hidden="true">盘识</span>
       <div class="top-status" aria-live="polite">
         <span class="service-dot" id="serviceDot" data-state="connecting"></span>
         <span id="serviceStatus">正在连接本地服务</span>
@@ -28,59 +52,12 @@
         <span id="lastScanText">还没有扫描记录</span>
         <span class="demo-badge" id="demoBadge" hidden>设计预览数据</span>
       </div>
-
-      <div class="top-actions">
-        <button class="button button-secondary" id="scanButton" type="button" disabled>开始扫描</button>
-        <button class="button button-primary" id="openCleanupButton" type="button">
-          清理清单 <span class="count-badge" id="cleanupCount">0</span>
-        </button>
-      </div>
+      <button class="topbar-settings" type="button" data-view-target="settings" aria-label="打开设置">
+        <span aria-hidden="true">⚙</span><span>设置</span>
+      </button>
     </header>
 
-    <aside class="sidebar" aria-label="主导航与磁盘选择">
-      <nav class="primary-nav" aria-label="主导航">
-        <button class="nav-item is-active" type="button" data-view-target="overview" aria-current="page">
-          <span class="nav-mark" aria-hidden="true"></span><span>概览</span>
-        </button>
-        <button class="nav-item" type="button" data-view-target="directories">
-          <span class="nav-mark" aria-hidden="true"></span><span>目录解释</span>
-        </button>
-        <button class="nav-item" type="button" data-view-target="cleanup">
-          <span class="nav-mark" aria-hidden="true"></span><span>清理建议</span>
-          <span class="nav-count" id="navCleanupCount">0</span>
-        </button>
-        <button class="nav-item" type="button" data-view-target="history">
-          <span class="nav-mark" aria-hidden="true"></span><span>回滚记录</span>
-        </button>
-        <button class="nav-item" type="button" data-view-target="settings">
-          <span class="nav-mark" aria-hidden="true"></span><span>隐私设置</span>
-        </button>
-      </nav>
-
-      <section class="drive-picker" aria-labelledby="drivePickerTitle">
-        <div class="section-kicker" id="drivePickerTitle">扫描范围</div>
-        <div id="driveChoices" class="drive-choices" aria-live="polite">
-          <p class="muted small">正在读取磁盘…</p>
-        </div>
-      </section>
-
-      <div class="sidebar-note">
-        <span class="note-rule" aria-hidden="true"></span>
-        <p>扫描只做分析。任何文件处理都要先生成 Preview 并再次确认。</p>
-      </div>
-    </aside>
-
     <main class="main-content" id="mainContent" tabindex="-1">
-      <section class="scan-strip" id="scanStrip" hidden aria-live="polite">
-        <div class="scan-strip-copy">
-          <span class="scan-kicker" id="scanStage">正在读取磁盘信息</span>
-          <strong id="scanDetail">准备扫描…</strong>
-          <span id="scanPath">默认只统计名称、大小、时间和目录结构。</span>
-        </div>
-        <div class="scan-meter" aria-hidden="true"><span id="scanMeterFill"></span></div>
-        <span class="scan-percent" id="scanPercent">准备中</span>
-      </section>
-
       <section class="notice" id="globalNotice" hidden role="status">
         <div>
           <strong id="noticeTitle">提示</strong>
@@ -90,69 +67,87 @@
       </section>
 
       <section class="view is-active" id="view-overview" data-view="overview" aria-labelledby="overviewTitle">
-        <div class="view-heading">
+        <div class="view-heading overview-heading">
           <div>
-            <span class="eyebrow">磁盘存储占用</span>
-            <h1 id="overviewTitle">先看懂，后清理</h1>
-            <p>这里显示硬盘空间，不是运行内存（RAM）。目录大小是逻辑占用，实际可释放空间以执行后复查为准。</p>
+            <h1 id="overviewTitle">磁盘概览</h1>
+            <p>这里统计磁盘空间，不是运行内存。</p>
           </div>
-          <div class="view-heading-action">
-            <label for="activeDriveSelect">当前磁盘</label>
-            <select id="activeDriveSelect" aria-label="切换当前磁盘"></select>
+        </div>
+
+        <section class="scan-control" aria-labelledby="scanControlTitle">
+          <div class="scan-control-copy">
+            <h2 id="scanControlTitle">选择要扫描的磁盘</h2>
+            <div id="driveChoices" class="drive-choices" aria-live="polite">
+              <p class="muted small">正在读取磁盘…</p>
+            </div>
+            <p>扫描只统计名称、大小、时间和目录结构，不会处理文件。</p>
           </div>
+          <button class="button button-primary scan-button" id="scanButton" type="button" disabled>开始扫描</button>
+        </section>
+
+        <section class="scan-strip" id="scanStrip" hidden aria-live="polite">
+          <div class="scan-strip-copy">
+            <span class="scan-kicker" id="scanStage">正在读取磁盘信息</span>
+            <strong id="scanDetail">准备扫描…</strong>
+            <span id="scanPath">默认只统计名称、大小、时间和目录结构。</span>
+          </div>
+          <div class="scan-meter" aria-hidden="true"><span id="scanMeterFill"></span></div>
+          <span class="scan-percent" id="scanPercent">准备中</span>
+        </section>
+
+        <div class="result-toolbar">
+          <h2>当前磁盘</h2>
+          <label for="activeDriveSelect">查看结果</label>
+          <select id="activeDriveSelect" aria-label="切换当前磁盘"></select>
         </div>
 
         <section class="drive-summary" id="driveSummary" aria-live="polite">
           <div class="empty-inline">扫描完成后，这里会显示真实磁盘占用。</div>
         </section>
 
-        <div class="overview-grid">
-          <section class="strata-panel" aria-labelledby="strataTitle">
-            <div class="panel-heading compact">
-              <div>
-                <span class="section-kicker">占用剖面</span>
-                <h2 id="strataTitle">盘层尺</h2>
-              </div>
-              <button class="help-button" type="button" data-help="strata" aria-label="盘层尺说明">?</button>
+        <section class="strata-panel" aria-labelledby="strataTitle">
+          <div class="panel-heading compact">
+            <div>
+              <h2 id="strataTitle">最大占用</h2>
+              <p>主要目录按容量从大到小排列。</p>
             </div>
-            <div class="strata-scale" id="strataScale" role="list" aria-label="目录占用比例图">
-              <div class="strata-empty">等待扫描</div>
-            </div>
-            <p class="panel-caption">按目录大小绘制，仅表示空间占比，不代表文件在硬盘上的物理位置。</p>
-          </section>
+            <button class="help-button" type="button" data-help="strata" aria-label="空间分布说明">?</button>
+          </div>
+          <div class="strata-scale" id="strataScale" role="list" aria-label="目录容量排名轨道">
+            <div class="strata-empty">等待扫描</div>
+          </div>
+        </section>
 
-          <section class="top-directories" aria-labelledby="topDirectoriesTitle">
-            <div class="panel-heading compact">
-              <div>
-                <span class="section-kicker">最大目录</span>
-                <h2 id="topDirectoriesTitle">空间主要去了哪里</h2>
-              </div>
-              <button class="text-button" type="button" data-view-target="directories">查看主要目录</button>
+        <section class="top-directories" aria-labelledby="topDirectoriesTitle">
+          <div class="panel-heading compact">
+            <div>
+              <h2 id="topDirectoriesTitle">主要目录</h2>
+              <p>选择一行可查看路径、判断依据和处理边界。</p>
             </div>
-            <div class="directory-list compact-list" id="overviewDirectoryList"></div>
-          </section>
-        </div>
+            <button class="text-button" type="button" data-view-target="directories">查看全部</button>
+          </div>
+          <div class="directory-list compact-list" id="overviewDirectoryList"></div>
+        </section>
       </section>
 
       <section class="view" id="view-directories" data-view="directories" aria-labelledby="directoriesTitle" hidden>
         <div class="view-heading directory-heading">
           <div>
-            <span class="eyebrow">中文解释与证据</span>
-            <h1 id="directoriesTitle">目录解释</h1>
-            <p>这里列出一级目录和达到显示条件的主要目录；较小或过深目录仍计入容量，但不会拖慢页面。识别置信度与清理风险不是一回事。</p>
+            <h1 id="directoriesTitle">目录</h1>
+            <p>按大小查看已列目录；选择一行打开完整详情。</p>
           </div>
         </div>
 
         <div class="directory-tools" role="search">
           <label class="search-field">
             <span>查找目录</span>
-            <input id="directorySearch" type="search" placeholder="输入中文解释或原始目录名" autocomplete="off">
+            <input id="directorySearch" type="search" placeholder="输入中文名称或目录名" autocomplete="off">
           </label>
           <div class="filter-group" id="directoryFilters" aria-label="目录筛选">
-            <button class="filter-chip is-active" type="button" data-filter="all" aria-pressed="true">全部已列目录</button>
-            <button class="filter-chip" type="button" data-filter="safe" aria-pressed="false">低风险目录</button>
+            <button class="filter-chip is-active" type="button" data-filter="all" aria-pressed="true">全部</button>
+            <button class="filter-chip" type="button" data-filter="safe" aria-pressed="false">可处理</button>
             <button class="filter-chip" type="button" data-filter="review" aria-pressed="false">需确认</button>
-            <button class="filter-chip" type="button" data-filter="unknown" aria-pressed="false">暂未识别</button>
+            <button class="filter-chip" type="button" data-filter="unknown" aria-pressed="false">未识别</button>
           </div>
           <span class="result-count" id="directoryResultCount">0 个目录</span>
         </div>
@@ -163,30 +158,36 @@
       <section class="view" id="view-cleanup" data-view="cleanup" aria-labelledby="cleanupTitle" hidden>
         <div class="view-heading">
           <div>
-            <span class="eyebrow">先预览，再执行</span>
-            <h1 id="cleanupTitle">清理建议</h1>
-            <p>这里只列出规则生成的候选。微信、业务资料和系统目录不会因为“识别准确”就自动变成可删除项。</p>
+            <h1 id="cleanupTitle">清理</h1>
+            <p>从规则候选中选择项目，先看空间影响，再决定是否隔离。</p>
           </div>
-          <button class="button button-secondary" id="previewCleanupButton" type="button" disabled>生成 Preview</button>
         </div>
 
+        <ol class="cleanup-steps" aria-label="清理顺序">
+          <li class="is-current" data-cleanup-step="select"><span>1</span><strong>选择项目</strong></li>
+          <li data-cleanup-step="impact"><span>2</span><strong>查看影响</strong></li>
+          <li data-cleanup-step="confirm"><span>3</span><strong>确认执行</strong></li>
+        </ol>
+
         <div class="cleanup-layout">
-          <section aria-labelledby="suggestionTitle">
-            <div class="panel-heading compact">
+          <section class="suggestion-panel" aria-labelledby="suggestionTitle">
+            <div class="panel-heading cleanup-panel-heading">
               <div>
-                <span class="section-kicker">候选项目</span>
-                <h2 id="suggestionTitle">选择要核对的项目</h2>
+                <h2 id="suggestionTitle">可核对的项目</h2>
+                <p>系统目录、应用数据和业务资料只给建议，不会自动变成可清理项。</p>
               </div>
               <span class="selection-summary" id="selectionSummary">未选择</span>
             </div>
             <div class="suggestion-list" id="suggestionList"></div>
+            <div class="preview-launch">
+              <p>选好后生成清理预览，核对可释放空间和阻塞项。</p>
+              <button class="button button-secondary" id="previewCleanupButton" type="button" disabled>生成预览</button>
+            </div>
           </section>
 
-          <aside class="preview-ticket" id="previewTicket" aria-labelledby="previewTitle">
+          <aside class="preview-ticket" id="previewTicket" aria-labelledby="previewTitle" tabindex="-1" hidden>
             <div class="ticket-rule" aria-hidden="true"></div>
-            <span class="section-kicker">操作票据</span>
-            <h2 id="previewTitle">等待 Preview</h2>
-            <p class="muted">选择候选后生成只读预览。Preview 本身不会移动或删除文件。</p>
+            <h2 id="previewTitle">清理预览</h2>
             <div id="previewContent"></div>
           </aside>
         </div>
@@ -195,40 +196,28 @@
       <section class="view" id="view-history" data-view="history" aria-labelledby="historyTitle" hidden>
         <div class="view-heading">
           <div>
-            <span class="eyebrow">可逆操作与证据</span>
-            <h1 id="historyTitle">回滚与记录</h1>
-            <p>隔离用于防误删，同盘隔离期间不会立即释放该磁盘空间。永久清理和 Windows 系统清理无法从盘识回滚。</p>
+            <h1 id="historyTitle">隔离记录</h1>
+            <p>这里保存可恢复的隔离批次；永久清理和 Windows 系统清理不在此列。</p>
           </div>
         </div>
+        <div class="history-safety">同盘隔离用于防误删，隔离期间不会立即释放该磁盘空间。</div>
         <div class="history-list" id="historyList"></div>
       </section>
 
       <section class="view" id="view-settings" data-view="settings" aria-labelledby="settingsTitle" hidden>
         <div class="view-heading">
           <div>
-            <span class="eyebrow">离线优先</span>
-            <h1 id="settingsTitle">隐私与智能解释</h1>
-            <p>本地规则始终可用。DeepSeek-FLASH 只补充未知目录解释，不参与删除授权。</p>
+            <h1 id="settingsTitle">设置</h1>
+            <p>本地规则始终可用；智能解释只补充未知目录说明。</p>
           </div>
         </div>
 
-        <div class="settings-grid">
-          <section class="settings-section" aria-labelledby="localRulesTitle">
-            <span class="section-kicker">本地分析</span>
-            <h2 id="localRulesTitle">默认不发送任何信息</h2>
-            <dl class="definition-list">
-              <div><dt>读取范围</dt><dd>名称、大小、修改时间、目录结构</dd></div>
-              <div><dt>默认不读取</dt><dd>文档正文、聊天内容、图片内容</dd></div>
-              <div><dt>目录联接</dt><dd>默认跳过，避免循环和重复统计</dd></div>
-              <div><dt>删除动作</dt><dd>必须先生成 Preview，再明确确认</dd></div>
-            </dl>
-          </section>
-
-          <section class="settings-section ai-settings" aria-labelledby="aiSettingsTitle">
-            <div class="setting-toggle-row">
+        <div class="settings-list">
+          <section class="setting-row ai-settings" aria-labelledby="aiSettingsTitle">
+            <div class="setting-row-main">
               <div>
-                <span class="section-kicker">可选能力</span>
                 <h2 id="aiSettingsTitle">智能解释</h2>
+                <p id="aiToggleDescription">关闭时仅用本地规则，不向 DeepSeek 发送信息。</p>
               </div>
               <label class="switch-control">
                 <input id="aiToggle" type="checkbox" role="switch" aria-describedby="aiToggleDescription">
@@ -236,56 +225,69 @@
                 <span id="aiToggleText">关闭</span>
               </label>
             </div>
-            <p id="aiToggleDescription">关闭时仅用本地规则，不向 DeepSeek 发送信息。</p>
-
-            <div class="privacy-ledger">
-              <div>
-                <span class="ledger-label">会发送</span>
-                <p>目录末级名称、大小区间、文件数量区间、扩展名比例和结构标记</p>
+            <div class="setting-row-actions">
+              <div class="connection-status" id="aiConnectionStatus">
+                <span class="service-dot" data-state="unknown"></span>
+                <span>正在读取智能解释配置</span>
               </div>
-              <div>
-                <span class="ledger-label no-send">不会发送</span>
-                <p>文件内容、完整绝对路径、Windows 用户名、聊天内容和 API 密钥</p>
-              </div>
-            </div>
-
-            <div class="connection-status" id="aiConnectionStatus">
-              <span class="service-dot" data-state="unknown"></span>
-              <span>正在读取智能解释配置</span>
-            </div>
-            <div class="inline-actions">
               <button class="button button-secondary" id="previewAiPayloadButton" type="button">预览发送信息</button>
               <button class="button button-secondary" id="testAiButton" type="button">测试连接</button>
             </div>
-            <p class="privacy-footnote">AI 结果固定标记为“智能解释 · 待确认”，并且永远不能提升清理安全等级。</p>
+            <p class="privacy-footnote">AI 只提供解释，不能授权清理，也不能提高目录的清理安全等级。</p>
           </section>
+
+          <details class="setting-disclosure">
+            <summary><span id="localRulesTitle">本地扫描与隐私范围</span><span>查看详情</span></summary>
+            <div class="setting-disclosure-content" aria-labelledby="localRulesTitle">
+              <dl class="definition-list">
+                <div><dt>读取范围</dt><dd>名称、大小、修改时间、目录结构</dd></div>
+                <div><dt>默认不读取</dt><dd>文档正文、聊天内容、图片内容</dd></div>
+                <div><dt>目录联接</dt><dd>默认跳过，避免循环和重复统计</dd></div>
+                <div><dt>文件处理</dt><dd>必须先生成清理预览，再明确确认</dd></div>
+              </dl>
+            </div>
+          </details>
+
+          <details class="setting-disclosure">
+            <summary><span>智能解释会发送什么</span><span>查看详情</span></summary>
+            <div class="setting-disclosure-content privacy-ledger">
+              <div>
+                <strong class="ledger-label">会发送</strong>
+                <p>目录末级名称、大小区间、文件数量区间、扩展名比例和结构标记</p>
+              </div>
+              <div>
+                <strong class="ledger-label no-send">不会发送</strong>
+                <p>文件内容、完整绝对路径、Windows 用户名、聊天内容和 API 密钥</p>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
     </main>
 
-    <aside class="inspector" id="inspector" aria-labelledby="inspectorTitle">
+    <button class="inspector-scrim" type="button" aria-label="关闭目录详情" tabindex="-1" hidden></button>
+    <aside class="inspector" id="inspector" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="inspectorTitle">
       <div class="inspector-header">
         <div>
-          <span class="section-kicker">可追溯解释</span>
-          <h2 id="inspectorTitle">判断依据</h2>
+          <span>目录详情</span>
+          <h2 id="inspectorTitle">判断与处理</h2>
         </div>
-        <button class="icon-button inspector-close" id="closeInspector" type="button" aria-label="关闭判断依据">×</button>
+        <button class="icon-button inspector-close" id="closeInspector" type="button" aria-label="关闭目录详情">×</button>
       </div>
       <div class="inspector-content" id="inspectorContent">
         <div class="inspector-empty">
           <span class="evidence-mark" aria-hidden="true"></span>
           <h3>选择一个目录</h3>
-          <p>这里会说明中文名称的来源、命中的本地规则、识别置信度和清理边界。</p>
+          <p>完整路径、识别来源、规则证据和安全边界会显示在这里。</p>
         </div>
       </div>
     </aside>
 
     <nav class="mobile-nav" aria-label="移动端主导航">
-      <button class="is-active" type="button" data-view-target="overview" aria-current="page">概览</button>
+      <button class="is-active" type="button" data-view-target="overview" aria-current="page">占用</button>
       <button type="button" data-view-target="directories">目录</button>
-      <button type="button" data-view-target="cleanup">清单 <span id="mobileCleanupCount">0</span></button>
+      <button type="button" data-view-target="cleanup">清理 <span id="mobileCleanupCount">0</span></button>
       <button type="button" data-view-target="history">记录</button>
-      <button type="button" data-view-target="settings">设置</button>
     </nav>
   </div>
 
@@ -293,7 +295,7 @@
     <form method="dialog" class="dialog-sheet">
       <div class="dialog-header">
         <div>
-          <span class="section-kicker" id="dialogKicker">说明</span>
+          <span class="dialog-kicker" id="dialogKicker">说明</span>
           <h2 id="dialogTitle">信息</h2>
         </div>
         <button class="icon-button" value="cancel" aria-label="关闭对话框">×</button>
