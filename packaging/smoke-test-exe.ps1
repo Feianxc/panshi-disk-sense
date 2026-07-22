@@ -92,6 +92,30 @@ function Get-OwnedExeProcessIds {
     return @($ids)
 }
 
+function Write-CapturedProcessLog {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [int]$MaxCharacters = 12000
+    )
+
+    Write-Host ('--- {0} ---' -f $Label)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Host '(日志文件不存在)'
+        return
+    }
+    $content = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($content)) {
+        Write-Host '(日志为空)'
+        return
+    }
+    if ($content.Length -gt $MaxCharacters) {
+        $content = $content.Substring($content.Length - $MaxCharacters)
+        Write-Host '(仅显示末尾内容)'
+    }
+    Write-Host $content
+}
+
 $result = [ordered]@{
     schema_version = 1
     passed = $false
@@ -172,6 +196,15 @@ try {
         throw 'EXE 未在指定数据目录初始化知识库。'
     }
     $result.passed = $true
+}
+catch {
+    $failure = $_
+    if ($null -ne $ownedProcess -and $ownedProcess.HasExited) {
+        $ownedProcess.WaitForExit()
+    }
+    Write-CapturedProcessLog -Label 'EXE 标准输出' -Path $stdoutPath
+    Write-CapturedProcessLog -Label 'EXE 错误输出' -Path $stderrPath
+    throw $failure
 }
 finally {
     if ($null -ne $ownedProcess) {
