@@ -4,8 +4,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backend.runtime_paths import prepare_runtime_project
+from panshi import _configure_utf8_output
 
 
 def _write_bundle(root: Path, marker: str) -> Path:
@@ -73,6 +75,33 @@ class FrozenRuntimePathTests(unittest.TestCase):
 
             self.assertEqual(bundle.resolve(), result)
             self.assertFalse(target.exists())
+
+
+class ConsoleOutputTests(unittest.TestCase):
+    def test_entrypoint_reconfigures_redirected_output_as_utf8(self) -> None:
+        class RecordingStream:
+            def __init__(self) -> None:
+                self.options: dict[str, str] = {}
+
+            def reconfigure(self, **options: str) -> None:
+                self.options = options
+
+        stdout = RecordingStream()
+        stderr = RecordingStream()
+        with mock.patch("panshi.sys.stdout", stdout), mock.patch("panshi.sys.stderr", stderr):
+            _configure_utf8_output()
+
+        expected = {"encoding": "utf-8", "errors": "backslashreplace"}
+        self.assertEqual(expected, stdout.options)
+        self.assertEqual(expected, stderr.options)
+
+    def test_entrypoint_tolerates_non_reconfigurable_output(self) -> None:
+        class RejectingStream:
+            def reconfigure(self, **_options: str) -> None:
+                raise OSError("stream cannot be reconfigured")
+
+        with mock.patch("panshi.sys.stdout", RejectingStream()), mock.patch("panshi.sys.stderr", None):
+            _configure_utf8_output()
 
 
 if __name__ == "__main__":
