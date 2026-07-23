@@ -135,6 +135,12 @@ def build_handler(application: DiskSenseApplication, port: int, frontend_root: P
                     return
                 if path == "/api/scan":
                     result = application.start_scan(payload.get("drives", []))
+                elif path == "/api/ai/settings":
+                    result = application.ai_update_settings(payload)
+                elif path == "/api/ai/models":
+                    if payload:
+                        raise ValueError("读取可用模型只使用已保存设置，不接收请求参数。")
+                    result = application.ai_list_models()
                 elif path == "/api/ai/explain":
                     result = application.ai_explain(str(payload.get("directory_id", "")), payload.get("consent") is True)
                 elif path == "/api/ai/test":

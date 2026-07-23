@@ -4,7 +4,6 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const DEMO_MODE = new URLSearchParams(window.location.search).get("demo") === "1";
-  const riskOrder = { Low: 1, Medium: 2, High: 3 };
   const stageNames = {
     queued: "正在排队",
     prepare: "正在读取磁盘信息",
@@ -34,6 +33,17 @@
     pollTimer: null,
     serviceReady: false,
     aiEnabled: sessionStorage.getItem("diskSense.aiEnabled") === "true",
+    aiFormHydrated: false,
+    aiConnectionPhase: "idle",
+    aiConnectionError: "",
+    aiConnectionVerifiedSignature: "",
+    aiModelDiscovery: {
+      phase: "idle",
+      slot: "",
+      models: [],
+      updatedAt: null,
+      error: "",
+    },
     demo: DEMO_MODE,
   };
 
@@ -172,6 +182,58 @@
       ai_eligible: Boolean(semantic.ai_eligible ?? item?.aiEligible ?? evidence.length === 0),
       privacy_note: semantic.privacy_note || null,
     };
+  }
+
+  function safeAiCopy(value, fallback = "", limit = 240) {
+    const text = String(value ?? fallback)
+      .replace(new RegExp(`去${"标识化"}`, "g"), "受限目录特征")
+      .replace(/脱敏/g, "最小化发送")
+      .trim();
+    return (text || String(fallback || "")).slice(0, limit);
+  }
+
+  function normalizeAiAssist(incoming) {
+    if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return null;
+    const rawConfidence = Number(incoming.confidence ?? .5);
+    const confidence = Number.isFinite(rawConfidence)
+      ? Math.max(0, Math.min(rawConfidence > 1 ? rawConfidence / 100 : rawConfidence, .85))
+      : .5;
+    const evidence = Array.isArray(incoming.evidence)
+      ? incoming.evidence.slice(0, 8).map((row) => ({
+          source: safeAiCopy(row?.source, "AI 大模型", 64),
+          detail: safeAiCopy(row?.detail || row?.summaryZh || row?.reason, "基于受限目录特征给出的补充解释。"),
+        }))
+      : [{
+          source: "AI 大模型",
+          detail: safeAiCopy(incoming.reason, "基于受限目录特征给出的补充解释。"),
+        }];
+    const providerId = safeAiCopy(incoming.provider, "", 80);
+    const providerLabel = safeAiCopy(
+      incoming.provider_label || aiProvider(providerId)?.label || providerId,
+      "AI 大模型",
+      100,
+    );
+    return {
+      schema_version: 1,
+      label: safeAiCopy(incoming.label, "用途待确认", 80),
+      category: safeAiCopy(incoming.category, "待确认", 48),
+      owner: safeAiCopy(incoming.owner, "未知", 80),
+      description: safeAiCopy(incoming.description, "模型没有返回可用的用途说明。"),
+      confidence,
+      evidence,
+      provider: providerId,
+      provider_label: providerLabel,
+      model: safeAiCopy(incoming.model, aiStatus().model || "未标明模型", 120),
+      privacy_note: safeAiCopy(
+        incoming.privacy_note,
+        "仅发送末级目录名与大小、数量、扩展名和结构等受限特征；末级目录名仍可能包含敏感信息。",
+      ),
+      received_at: incoming.received_at || new Date().toISOString(),
+    };
+  }
+
+  function aiAssistOf(item) {
+    return normalizeAiAssist(item?.ai_assist || item?.aiAssist || null);
   }
 
   function normalizeReportPayload(payload) {
@@ -626,20 +688,65 @@
     renderDirectories();
   }
 
+  function setInspectorBackgroundInert(inactive) {
+    $$(".sidebar, .topbar, .main-content, .mobile-nav", $("#appShell")).forEach((node) => {
+      node.inert = inactive;
+      node.toggleAttribute("inert", inactive);
+    });
+  }
+
+  function inspectorFocusableElements() {
+    const inspector = $("#inspector");
+    if (!inspector) return [];
+    return $$('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), details > summary, [tabindex]:not([tabindex="-1"])', inspector)
+      .filter((node) => !node.hidden && node.getAttribute("aria-hidden") !== "true" && node.getClientRects().length > 0);
+  }
+
+  function trapInspectorFocus(event) {
+    const inspector = $("#inspector");
+    if (event.key !== "Tab" || !inspector?.classList.contains("is-open") || $("#appDialog")?.open) return;
+    const focusable = inspectorFocusableElements();
+    if (!focusable.length) {
+      event.preventDefault();
+      inspector.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    } else if (!inspector.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  function containInspectorFocus(event) {
+    const inspector = $("#inspector");
+    if (!inspector?.classList.contains("is-open") || $("#appDialog")?.open || inspector.contains(event.target)) return;
+    const [first] = inspectorFocusableElements();
+    (first || inspector).focus({ preventScroll: true });
+  }
+
   function selectDirectory(item, trigger = document.activeElement) {
     state.selectedDirectoryId = directoryId(item);
-    if (trigger instanceof HTMLElement && !trigger.closest("#inspector")) {
+    if (trigger instanceof HTMLElement && trigger !== document.body && !trigger.closest("#inspector")) {
       state.inspectorReturnFocus = trigger;
     }
     renderInspector(item);
     renderStrata();
     $$(".directory-row").forEach((row) => row.classList.toggle("is-active", row.dataset.directoryId === state.selectedDirectoryId));
     const inspector = $("#inspector");
+    setInspectorBackgroundInert(true);
     inspector.classList.add("is-open");
     inspector.setAttribute("aria-hidden", "false");
     const scrim = $(".inspector-scrim");
     scrim.hidden = false;
-    scrim.tabIndex = 0;
+    scrim.tabIndex = -1;
     document.body.classList.add("inspector-open");
     window.requestAnimationFrame(() => $("#closeInspector").focus({ preventScroll: true }));
   }
@@ -655,6 +762,7 @@
       scrim.tabIndex = -1;
     }
     document.body.classList.remove("inspector-open");
+    setInspectorBackgroundInert(false);
     if (restoreFocus && state.inspectorReturnFocus?.isConnected) {
       state.inspectorReturnFocus.focus({ preventScroll: true });
     }
@@ -664,6 +772,7 @@
     const container = $("#inspectorContent");
     container.replaceChildren();
     const semantic = semanticOf(item);
+    const aiAssist = aiAssistOf(item);
     const confidence = confidenceInfo(semantic.confidence);
     const risk = riskInfo(semantic.risk, semantic);
 
@@ -675,32 +784,32 @@
     conclusion.dataset.risk = risk.risk;
     container.append(conclusion);
 
-    const meaning = element("section", "inspector-section");
-    meaning.append(element("h3", "", "这是什么"), element("p", "", semantic.description));
-    container.append(meaning);
-
-    const facts = element("details", "inspector-details");
-    facts.append(element("summary", "", "目录与识别信息"));
+    const passport = element("section", "local-evidence-passport");
+    const passportHeader = element("div", "passport-header");
+    passportHeader.append(
+      element("h3", "", "本地判断 / 用户规则"),
+      createBadge("source-badge", "本地优先"),
+    );
+    passport.append(passportHeader, element("p", "passport-description", semantic.description));
     const factList = element("dl", "inspector-facts");
     [
-      ["详细路径", item.path || item.displayName || item.name || "[未知目录]"],
       ["识别来源", semantic.method || "暂无可靠依据"],
       ["识别把握", confidence.label],
       ["类别 / 归属", `${semantic.category} / ${semantic.owner}`],
       ["规则编号", semantic.rule_id || "unclassified"],
     ].forEach(([label, value], index) => {
       const row = element("div");
-      const data = index === 0 || index === 4 ? element("code", "inspector-path", value) : document.createTextNode(value);
+      const data = index === 3 ? element("code", "inspector-path", value) : document.createTextNode(value);
       const dd = element("dd");
       dd.append(data);
       row.append(element("dt", "", label), dd);
       factList.append(row);
     });
-    facts.append(factList);
-    container.append(facts);
+    passport.append(factList);
 
     const evidenceSection = element("details", "inspector-details");
-    evidenceSection.append(element("summary", "", `判断依据（${semantic.evidence.length}）`));
+    evidenceSection.open = semantic.evidence.length > 0 && semantic.evidence.length <= 3;
+    evidenceSection.append(element("summary", "", `本地证据（${semantic.evidence.length}）`));
     const evidenceList = element("ul", "evidence-list");
     if (semantic.evidence.length) {
       semantic.evidence.forEach((row) => {
@@ -714,22 +823,66 @@
       evidenceList.append(li);
     }
     evidenceSection.append(evidenceList);
-    container.append(evidenceSection);
+    passport.append(evidenceSection);
+    container.append(passport);
+
+    const pathDetails = element("details", "inspector-details path-details");
+    pathDetails.append(element("summary", "", "查看完整路径"));
+    const pathCode = element("code", "inspector-path inspector-full-path", item.path || item.displayName || item.name || "[未知目录]");
+    pathDetails.append(pathCode);
+    container.append(pathDetails);
+
+    if (aiAssist) {
+      const aiCard = element("section", "ai-assist-card");
+      aiCard.setAttribute("aria-label", "AI 补充，待确认");
+      const aiHeader = element("div", "ai-assist-header");
+      aiHeader.append(
+        element("h3", "", "AI 补充 · 待确认"),
+        createBadge("source-badge ai-source-badge", "不参与清理"),
+      );
+      aiCard.append(aiHeader, element("strong", "ai-assist-label", aiAssist.label), element("p", "", aiAssist.description));
+      const aiFacts = element("dl", "ai-assist-facts");
+      [
+        ["可能归属", `${aiAssist.category} / ${aiAssist.owner}`],
+        ["模型把握", confidenceInfo(aiAssist.confidence).label],
+        ["模型来源", `${aiAssist.provider_label} · ${aiAssist.model}`],
+      ].forEach(([label, value]) => {
+        const row = element("div");
+        row.append(element("dt", "", label), element("dd", "", value));
+        aiFacts.append(row);
+      });
+      aiCard.append(aiFacts);
+      if (aiAssist.evidence.length) {
+        const aiEvidence = element("details", "ai-evidence");
+        aiEvidence.append(element("summary", "", `查看 AI 依据（${aiAssist.evidence.length}）`));
+        const list = element("ul", "evidence-list");
+        aiAssist.evidence.forEach((row) => {
+          const li = element("li");
+          li.append(element("strong", "", row.source), element("span", "", row.detail));
+          list.append(li);
+        });
+        aiEvidence.append(list);
+        aiCard.append(aiEvidence);
+      }
+      aiCard.append(
+        element("p", "ai-boundary", "这只是解释线索。目录名称、风险、处理动作和清理清单仍以本地判断与当前预览为准。"),
+        element("p", "privacy-footnote", aiAssist.privacy_note),
+      );
+      container.append(aiCard);
+    }
 
     const boundary = element("details", "inspector-details");
     boundary.open = true;
     boundary.append(element("summary", "", "处理与安全边界"));
     const boundaryContent = element("div", "inspector-section");
     boundaryContent.append(
-      element("p", "", semantic.advice),
-      element("div", "boundary-note", "识别把握不等于清理安全性。AI 只能补充解释，不能授权清理。"),
+      element("div", "boundary-note", "识别把握不等于清理安全性。清理权限只来自本地白名单和当前预览票据；AI 不能授权清理。"),
     );
-    if (semantic.privacy_note) boundaryContent.append(element("p", "privacy-footnote", semantic.privacy_note));
     boundary.append(boundaryContent);
     container.append(boundary);
 
-    if (semantic.ai_eligible || semantic.evidence.length === 0) {
-      const aiButton = element("button", "button button-secondary", "用智能解释补充判断");
+    if (!aiAssist && (semantic.ai_eligible || semantic.evidence.length === 0)) {
+      const aiButton = element("button", "button button-secondary inspector-ai-button", "获取 AI 补充解释");
       aiButton.type = "button";
       aiButton.addEventListener("click", () => requestAiExplanation(item));
       container.append(aiButton);
@@ -872,6 +1025,33 @@
     return row;
   }
 
+  function createSafetyReceipt(item) {
+    const checks = Array.isArray(item?.safety_receipt?.checks) ? item.safety_receipt.checks : [];
+    if (!checks.length) return null;
+    const passed = checks.filter((check) => check?.passed === true).length;
+    const receipt = element("details", "safety-receipt");
+    const summary = element(
+      "summary",
+      "",
+      passed === checks.length ? `✓ ${passed} 项本地安全核验已通过` : `需复核：${passed}/${checks.length} 项通过`,
+    );
+    summary.dataset.state = passed === checks.length ? "passed" : "review";
+    summary.title = checks.map((check) => safeAiCopy(check?.label || check?.id, "未命名核验", 80)).join("；");
+    receipt.append(summary);
+    const strip = element("div", "safety-check-strip");
+    strip.setAttribute("role", "list");
+    strip.setAttribute("aria-label", "本地安全核验明细");
+    checks.forEach((check) => {
+      const label = safeAiCopy(check?.label || check?.id, "未命名核验", 80);
+      const chip = element("span", "safety-check", `${check?.passed === true ? "✓" : "!"} ${label}`);
+      chip.dataset.state = check?.passed === true ? "passed" : "review";
+      chip.setAttribute("role", "listitem");
+      strip.append(chip);
+    });
+    receipt.append(strip);
+    return receipt;
+  }
+
   function renderPreviewTicket() {
     const ticket = $("#previewTicket");
     const title = $("#previewTitle");
@@ -924,7 +1104,13 @@
     if (items.length) {
       content.append(element("h3", "", "可执行项目"));
       const list = element("ul", "preview-item-list");
-      items.forEach((item) => list.append(element("li", "", item.name || item.reasonZh || item.path || item.actionId || "已签发候选")));
+      items.forEach((item) => {
+        const li = element("li");
+        li.append(element("span", "preview-item-name", item.name || item.reasonZh || item.path || item.actionId || "已签发候选"));
+        const receipt = createSafetyReceipt(item);
+        if (receipt) li.append(receipt);
+        list.append(li);
+      });
       content.append(list);
     }
     if (blockers.length) {
@@ -1050,30 +1236,93 @@
     state.executions.forEach((execution) => container.append(createHistoryRow(execution)));
   }
 
+  function historyPresentation(execution) {
+    const rawState = String(
+      execution.state || (execution.rolled_back || execution.rollback_result ? "rolled_back" : "succeeded"),
+    ).toLowerCase();
+    const presentations = {
+      prepared: {
+        title: "隔离批次 · 尚未开始",
+        note: "写前记录已保存，但没有确认完成任何文件移动。",
+        button: "结束未完成批次",
+      },
+      running: {
+        title: "隔离批次 · 执行中断",
+        note: "上次执行没有正常收尾；已隔离的文件仍可按记录恢复。",
+        button: "恢复已隔离文件",
+      },
+      succeeded: {
+        title: "隔离批次 · 可恢复",
+        note: "本批次已完成，隔离文件经过大小与内容摘要核验。",
+        button: "恢复到原位置",
+      },
+      partial: {
+        title: "隔离批次 · 部分完成",
+        note: "部分文件已隔离，其余文件保持原状；可恢复已经隔离的部分。",
+        button: "恢复已隔离文件",
+      },
+      rollback_running: {
+        title: "隔离批次 · 恢复中断",
+        note: "上次恢复没有正常收尾；已完成的项目不会重复覆盖。",
+        button: "继续恢复",
+      },
+      rollback_partial: {
+        title: "隔离批次 · 部分已恢复",
+        note: "存在冲突或校验未通过的项目；隔离副本仍保留，可排除冲突后重试。",
+        button: "继续恢复",
+      },
+      rolled_back: {
+        title: "隔离批次 · 已恢复",
+        note: "本批次的可恢复项目已经处理完成。",
+        button: "已恢复",
+      },
+      integrity_error: {
+        title: "隔离批次 · 记录无法验证",
+        note: "完整性校验失败。为避免写入错误位置，自动恢复已禁用。",
+        button: "恢复已禁用",
+      },
+      legacy_read_only: {
+        title: "旧版隔离记录 · 仅查看",
+        note: "旧版记录没有完整性保护，只保留历史展示，不再用于自动恢复。",
+        button: "仅查看",
+      },
+    };
+    return {
+      state: rawState,
+      ...(presentations[rawState] || presentations.succeeded),
+    };
+  }
+
   function createHistoryRow(execution) {
     const executionId = String(execution.execution_id || execution.id || execution.actionId || "记录");
     const movedBytes = Number(execution.moved_bytes || execution.stagedBytes || 0);
     const movedFiles = Number(execution.moved_files || execution.movedFiles || execution.items?.length || 0);
     const failures = Array.isArray(execution.failures) ? execution.failures.length : Number(execution.failure_count || 0);
-    const rolledBack = Boolean(execution.rolled_back || execution.rollback_result);
+    const rollbackFailures = Number(execution.rollback_failure_count || execution.rollback_result?.failures?.length || 0);
+    const presentation = historyPresentation(execution);
+    const rolledBack = presentation.state === "rolled_back";
+    const rollbackAvailable = execution.rollback_available === undefined
+      ? !["rolled_back", "integrity_error", "legacy_read_only"].includes(presentation.state)
+      : Boolean(execution.rollback_available);
     const row = element("article", "history-row");
     const copy = element("div");
-    copy.append(element("h2", "", rolledBack ? "隔离批次 · 已恢复" : "隔离批次 · 可恢复"));
+    copy.append(element("h2", "", presentation.title));
     const meta = element("div", "history-meta");
     meta.append(
       element("span", "", `隔离 ${formatBytes(movedBytes)}`),
       element("span", "", `${movedFiles} 个文件`),
       element("span", "", `${failures} 项失败或跳过`),
+      ...(rollbackFailures ? [element("span", "", `${rollbackFailures} 项恢复待处理`)] : []),
       element("span", "", formatDate(execution.created_at || execution.createdAt || Date.now())),
     );
-    copy.append(meta);
+    copy.append(meta, element("p", "history-state-note", presentation.note));
     const technical = element("details", "technical-details history-technical");
     technical.append(element("summary", "", "技术编号"), element("code", "history-id", executionId));
     copy.append(technical);
     const actions = element("div", "history-actions");
-    const button = element("button", "button button-secondary", rolledBack ? "已恢复" : "恢复到原位置");
+    const button = element("button", "button button-secondary", presentation.button);
     button.type = "button";
-    button.disabled = rolledBack || !executionId.startsWith("exec-");
+    button.disabled = rolledBack || !rollbackAvailable || !executionId.startsWith("exec-");
     button.addEventListener("click", () => confirmRollback(execution));
     actions.append(button);
     row.append(copy, actions);
@@ -1082,11 +1331,15 @@
 
   function confirmRollback(execution) {
     const executionId = String(execution.execution_id || execution.id);
+    const presentation = historyPresentation(execution);
     const content = element("div");
     content.append(
       element("p", "", `将尝试把批次 ${executionId} 中的隔离文件恢复到原位置。`),
       element("p", "boundary-note", "如果原位置已有同名文件，盘识会拒绝覆盖并保留两边文件。"),
     );
+    if (presentation.state.includes("rollback")) {
+      content.append(element("p", "boundary-note", "已经完成恢复的项目不会重复处理；本次只继续未完成项目。"));
+    }
     showDialog({
       kicker: "恢复确认",
       title: "恢复隔离文件",
@@ -1100,16 +1353,28 @@
     const executionId = String(execution.execution_id || execution.id);
     try {
       const result = state.demo
-        ? { execution_id: executionId, restored_files: execution.moved_files || 0, restored_bytes: execution.moved_bytes || 0, failures: [] }
+        ? { execution_id: executionId, state: "rolled_back", restored_files: execution.moved_files || 0, restored_bytes: execution.moved_bytes || 0, reconciled_files: 0, reconciled_bytes: 0, failures: [] }
         : await api("/api/cleanup/rollback", {
             method: "POST",
             headers: { "Idempotency-Key": idempotencyKey("rollback") },
             body: { execution_id: executionId },
           });
-      execution.rolled_back = true;
+      execution.state = String(result.state || (result.failures?.length ? "rollback_partial" : "rolled_back"));
+      execution.rolled_back = execution.state === "rolled_back";
+      execution.rollback_available = !execution.rolled_back;
+      execution.rollback_failure_count = Number(result.failures?.length || 0);
       execution.rollback_result = result;
       renderHistory();
-      showNotice("恢复已完成", `已恢复 ${Number(result.restored_files || 0)} 个文件，共 ${formatBytes(result.restored_bytes)}。${result.failures?.length || 0} 个项目未覆盖。`, result.failures?.length ? "warning" : "success");
+      const partial = execution.state !== "rolled_back";
+      const reconciledFiles = Number(result.reconciled_files || 0);
+      const reconciliationNote = reconciledFiles
+        ? `另有 ${reconciledFiles} 个文件经内容核验后完成中断对账。`
+        : "";
+      showNotice(
+        partial ? "恢复部分完成" : "恢复已完成",
+        `本次实际恢复 ${Number(result.restored_files || 0)} 个文件，共 ${formatBytes(result.restored_bytes)}。${reconciliationNote}${result.failures?.length || 0} 个项目仍保留在隔离区。`,
+        partial ? "warning" : "success",
+      );
     } catch (error) {
       showNotice("恢复未完成", `${errorMessage(error)} 已有同名文件不会被覆盖。`, "error");
     }
@@ -1120,23 +1385,442 @@
     return config.ai_status || config.ai || state.config.ai_status || {};
   }
 
+  function aiProviderCatalog() {
+    const providers = aiStatus().providers;
+    return Array.isArray(providers) ? providers.filter((item) => item && item.id) : [];
+  }
+
+  function aiProvider(providerId) {
+    return aiProviderCatalog().find((item) => String(item.id) === String(providerId)) || null;
+  }
+
+  function updateAiConfigStatus(status) {
+    const host = state.config?.config && typeof state.config.config === "object" ? state.config.config : state.config;
+    if (host && typeof host === "object") {
+      host.ai = status;
+      if (host.ai_status) host.ai_status = status;
+    }
+  }
+
+  function normalizeBaseUrl(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try {
+      const parsed = new URL(raw);
+      parsed.protocol = parsed.protocol.toLowerCase();
+      parsed.hostname = parsed.hostname.toLowerCase();
+      parsed.hash = "";
+      return parsed.toString().replace(/\/+$/, "");
+    } catch {
+      return raw.replace(/\/+$/, "");
+    }
+  }
+
+  function aiCredentialSlotSignature(provider, baseUrl) {
+    return `${String(provider || "").trim()}|${normalizeBaseUrl(baseUrl)}`;
+  }
+
+  function aiSavedSignature(status = aiStatus()) {
+    return `${aiCredentialSlotSignature(status.provider, status.base_url)}|${String(status.model || "").trim()}`;
+  }
+
+  function aiDraftSignature() {
+    return `${aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value)}|${$("#aiModelInput").value.trim()}`;
+  }
+
+  function aiCredentialSlotMatchesSaved(status = aiStatus()) {
+    if (!state.aiFormHydrated) return true;
+    return aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value)
+      === aiCredentialSlotSignature(status.provider, status.base_url);
+  }
+
+  function normalizedModelList(value) {
+    if (!Array.isArray(value)) return [];
+    const models = value.map((item) => {
+      if (typeof item === "string") return item;
+      if (!item || typeof item !== "object") return "";
+      return item.id || item.name || item.model || item.model_id || "";
+    }).map((item) => String(item).trim()).filter((item) => item && item.length <= 180);
+    return [...new Set(models)];
+  }
+
+  function modelsFromResponse(payload) {
+    const candidate = payload?.models
+      ?? payload?.items
+      ?? payload?.data?.models
+      ?? payload?.data?.items
+      ?? payload?.data
+      ?? [];
+    return normalizedModelList(candidate);
+  }
+
+  function renderModelSuggestions(provider, preserveValue = true) {
+    const input = $("#aiModelInput");
+    const datalist = $("#aiModelSuggestions");
+    const current = preserveValue ? input.value : "";
+    const draftSlot = aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value);
+    const discovered = state.aiModelDiscovery.slot === draftSlot ? state.aiModelDiscovery.models : [];
+    const models = [...new Set([
+      ...normalizedModelList(provider?.models),
+      ...normalizedModelList(discovered),
+    ])];
+    datalist.replaceChildren();
+    for (const model of models) {
+      const option = element("option");
+      option.value = String(model);
+      datalist.append(option);
+    }
+    input.placeholder = provider?.model_placeholder || "输入或选择模型 ID";
+    $("#aiModelFieldLabel").textContent = provider?.model_field_label || "模型 ID";
+    if (preserveValue) input.value = current;
+  }
+
+  function hydrateAiForm() {
+    const status = aiStatus();
+    const select = $("#aiProviderSelect");
+    const groups = new Map();
+    select.replaceChildren();
+    for (const provider of aiProviderCatalog()) {
+      const region = String(provider.region || "其他");
+      if (!groups.has(region)) {
+        const group = element("optgroup");
+        group.label = region;
+        groups.set(region, group);
+        select.append(group);
+      }
+      const option = element("option", "", provider.label || provider.id);
+      option.value = String(provider.id);
+      groups.get(region).append(option);
+    }
+    select.value = status.provider || select.options[0]?.value || "";
+    $("#aiBaseUrlInput").value = status.base_url || "";
+    $("#aiModelInput").value = status.model || "";
+    renderModelSuggestions(aiProvider(select.value));
+    $("#aiApiKeyInput").value = "";
+    state.aiFormHydrated = true;
+  }
+
+  function aiDraftMatchesSaved(status) {
+    if (!state.aiFormHydrated) return true;
+    return aiDraftSignature() === aiSavedSignature(status) && $("#aiApiKeyInput").value.trim() === "";
+  }
+
+  function modelDiscoveryUpdatedText(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(date);
+  }
+
+  function renderModelDiscoveryStatus() {
+    const provider = aiProvider($("#aiProviderSelect").value);
+    const status = $("#aiModelDiscoveryStatus");
+    const button = $("#refreshAiModelsButton");
+    const discovery = state.aiModelDiscovery;
+    const draftSlot = aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value);
+    const applies = discovery.slot === draftSlot;
+    const staticCount = normalizedModelList(provider?.models).length;
+    status.dataset.state = applies ? discovery.phase : "idle";
+    status.setAttribute("aria-busy", String(applies && discovery.phase === "loading"));
+    button.setAttribute("aria-busy", String(applies && discovery.phase === "loading"));
+    button.textContent = applies && discovery.phase === "loading" ? "正在刷新…" : "刷新可用模型";
+    if (applies && discovery.phase === "loading") {
+      status.textContent = "正在读取服务商可用模型…";
+    } else if (applies && discovery.phase === "unsupported") {
+      const count = discovery.models.length;
+      status.textContent = `${discovery.message || "该服务商暂不支持远程模型目录。"} 当前有 ${count} 个预设模型；也可手动填写。`;
+    } else if (applies && (discovery.phase === "success" || discovery.phase === "empty")) {
+      const count = discovery.models.length;
+      const updated = modelDiscoveryUpdatedText(discovery.updatedAt);
+      status.textContent = count
+        ? `已读取 ${count} 个可用模型${discovery.truncated ? "（列表已截断）" : ""}${updated ? ` · 更新于 ${updated}` : ""}；当前模型未自动更改。`
+        : `服务返回 0 个模型${updated ? ` · 更新于 ${updated}` : ""}；可继续手动填写模型 ID。`;
+    } else if (applies && (discovery.phase === "error" || discovery.phase === "blocked")) {
+      status.textContent = `${discovery.error || "可用模型刷新失败。"} 可继续手动填写模型 ID。`;
+    } else {
+      status.textContent = `内置建议 ${staticCount} 个；可手动填写，也可刷新服务商当前可用模型。`;
+    }
+  }
+
   function renderAiStatus() {
     const toggle = $("#aiToggle");
     toggle.checked = state.aiEnabled;
     $("#aiToggleText").textContent = state.aiEnabled ? "开启" : "关闭";
     $("#aiToggleDescription").textContent = state.aiEnabled
-      ? "本次会话只会把去标识化目录特征交给 DeepSeek 解释。"
-      : "关闭时仅用本地规则，不向 DeepSeek 发送信息。";
+      ? "本次会话只会最小化发送末级目录名和聚合特征；末级名称仍可能敏感。"
+      : "关闭时仅用本地规则，不向任何模型服务发送信息。";
 
     const status = aiStatus();
-    const configured = Boolean(status.credential_configured ?? status.configured ?? status.available);
-    const statusBox = $("#aiConnectionStatus");
-    statusBox.replaceChildren();
-    const dot = element("span", "service-dot");
-    dot.dataset.state = configured ? "connected" : "warning";
-    const model = status.model ? ` · ${status.model}` : "";
-    statusBox.append(dot, element("span", "", configured ? `密钥已安全配置${model}` : "尚未配置可用凭据；本地分析不受影响"));
-    $("#testAiButton").disabled = !state.serviceReady && !state.demo;
+    if (!state.aiFormHydrated) hydrateAiForm();
+    const slotMatches = aiCredentialSlotMatchesSaved(status);
+    const configured = Boolean(status.credential_configured ?? status.configured ?? status.available) && slotMatches;
+    const requiresKey = status.requires_api_key !== false;
+    const draftMatches = aiDraftMatchesSaved(status);
+    const providerLabel = status.provider_label || aiProvider(status.provider)?.label || "AI 大模型";
+    const model = status.model || "未选择模型";
+    let dotState = "warning";
+    let label = "未配置";
+    let detail = requiresKey ? "填写 API Key 后保存并测试。" : "保存连接信息后进行测试。";
+    if (state.aiConnectionPhase === "testing") {
+      dotState = "warning";
+      label = "正在测试";
+      detail = "仅发送虚构测试样本；本地目录不会参与连接测试。";
+    } else if (state.aiConnectionPhase === "failed") {
+      dotState = "error";
+      label = "测试失败";
+      detail = `${state.aiConnectionError || "模型服务未通过连接测试。"} 本地分析仍可使用。`;
+    } else if (state.aiConnectionPhase === "save-failed") {
+      dotState = "error";
+      label = "设置未保存";
+      detail = `${state.aiConnectionError || "连接设置未能保存。"} 请检查后重试。`;
+    } else if (!draftMatches) {
+      dotState = "warning";
+      label = "未保存更改";
+      detail = "当前服务商、模型、API 地址或新密钥尚未保存。";
+    } else if (state.aiConnectionVerifiedSignature === aiSavedSignature(status)) {
+      dotState = "connected";
+      label = "已连接 · 本次已验证";
+      detail = `${providerLabel} · ${model}`;
+    } else if (configured && requiresKey) {
+      dotState = "warning";
+      label = "密钥已保存 · 尚未测试";
+      detail = `${providerLabel} · ${model}`;
+    } else if (!requiresKey && status.provider && status.base_url && status.model) {
+      dotState = "warning";
+      label = "连接信息已保存 · 尚未测试";
+      detail = `${providerLabel} · ${model} · 无需 API Key`;
+    } else {
+      detail = slotMatches
+        ? detail
+        : "这个服务商与 API 地址尚未配置密钥；不会沿用其他地址的密钥。";
+    }
+    $("#aiConnectionStatus").dataset.state = dotState;
+    $("#aiConnectionDot").dataset.state = dotState;
+    $("#aiConnectionLabel").textContent = label;
+    $("#aiConnectionDetail").textContent = redactSecrets(detail);
+    $("#clearAiKeyButton").hidden = !configured || !draftMatches;
+    const disabled = !state.serviceReady && !state.demo;
+    $("#saveAiSettingsButton").disabled = disabled;
+    $("#saveAndTestAiButton").disabled = disabled;
+    $("#refreshAiModelsButton").disabled = disabled || state.aiModelDiscovery.phase === "loading" || state.aiConnectionPhase === "testing";
+    renderModelDiscoveryStatus();
+  }
+
+  function applyProviderDefaults() {
+    const provider = aiProvider($("#aiProviderSelect").value);
+    $("#aiBaseUrlInput").value = provider?.default_base_url || "";
+    $("#aiModelInput").value = provider?.default_model || "";
+    $("#aiApiKeyInput").value = "";
+    state.aiConnectionPhase = "idle";
+    state.aiConnectionError = "";
+    state.aiModelDiscovery = { phase: "idle", slot: "", models: [], updatedAt: null, error: "" };
+    renderModelSuggestions(provider);
+    renderAiStatus();
+  }
+
+  function markAiDraftChanged() {
+    if (state.aiConnectionPhase !== "testing") {
+      state.aiConnectionPhase = "idle";
+      state.aiConnectionError = "";
+    }
+    renderModelSuggestions(aiProvider($("#aiProviderSelect").value));
+    renderAiStatus();
+  }
+
+  function setAiFormBusy(busy, testAfter = false) {
+    const save = $("#saveAiSettingsButton");
+    const saveAndTest = $("#saveAndTestAiButton");
+    save.disabled = busy || (!state.serviceReady && !state.demo);
+    saveAndTest.disabled = busy || (!state.serviceReady && !state.demo);
+    $("#refreshAiModelsButton").disabled = busy || state.aiModelDiscovery.phase === "loading" || (!state.serviceReady && !state.demo);
+    $("#aiConnectionPanel").setAttribute("aria-busy", String(busy));
+    save.textContent = busy && !testAfter ? "正在保存…" : "仅保存设置";
+    saveAndTest.textContent = busy && testAfter ? "正在连接…" : "保存并测试";
+  }
+
+  async function refreshAiModels() {
+    const saved = aiStatus();
+    const slot = aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value);
+    const requiresKey = saved.requires_api_key !== false;
+    const configured = Boolean(saved.credential_configured ?? saved.configured ?? saved.available)
+      && aiCredentialSlotMatchesSaved(saved);
+    if (!aiDraftMatchesSaved(saved)) {
+      state.aiModelDiscovery = {
+        phase: "blocked",
+        slot,
+        models: [],
+        updatedAt: null,
+        error: "请先保存当前更改，再刷新可用模型。",
+      };
+      renderModelSuggestions(aiProvider($("#aiProviderSelect").value));
+      renderAiStatus();
+      return;
+    }
+    if (requiresKey && !configured) {
+      state.aiModelDiscovery = {
+        phase: "blocked",
+        slot,
+        models: [],
+        updatedAt: null,
+        error: "请先保存这个服务商与 API 地址对应的密钥。",
+      };
+      renderModelSuggestions(aiProvider($("#aiProviderSelect").value));
+      renderAiStatus();
+      return;
+    }
+
+    state.aiModelDiscovery = { phase: "loading", slot, models: [], updatedAt: null, error: "" };
+    renderModelSuggestions(aiProvider($("#aiProviderSelect").value));
+    renderAiStatus();
+    try {
+      const response = state.demo
+        ? { state: "ok", models: normalizedModelList(aiProvider(saved.provider)?.models), fetched_at: new Date().toISOString() }
+        : await api("/api/ai/models", { method: "POST", body: {} });
+      const models = modelsFromResponse(response);
+      const responseState = String(response.state || "ok").toLowerCase();
+      state.aiModelDiscovery = {
+        phase: responseState === "unsupported" ? "unsupported" : models.length ? "success" : "empty",
+        slot,
+        models,
+        updatedAt: response.fetched_at || response.updated_at || response.generated_at || new Date().toISOString(),
+        error: "",
+        message: safeAiCopy(response.message || response.warning, "", 220),
+        truncated: response.truncated === true,
+      };
+    } catch (error) {
+      state.aiModelDiscovery = {
+        phase: "error",
+        slot,
+        models: [],
+        updatedAt: null,
+        error: `刷新失败：${errorMessage(error)}`,
+      };
+    } finally {
+      renderModelSuggestions(aiProvider($("#aiProviderSelect").value));
+      renderAiStatus();
+    }
+  }
+
+  async function submitAiSettings({ testAfter = false, clearApiKey = false } = {}) {
+    const providerId = $("#aiProviderSelect").value;
+    const provider = aiProvider(providerId);
+    const baseUrl = $("#aiBaseUrlInput").value.trim();
+    const model = $("#aiModelInput").value.trim();
+    const apiKey = $("#aiApiKeyInput").value.trim();
+    if (!providerId || !baseUrl || !model) {
+      state.aiConnectionPhase = "save-failed";
+      state.aiConnectionError = "请选择服务商，并填写 API 地址和模型 ID。";
+      renderAiStatus();
+      showNotice("模型设置不完整", "请选择服务商，并填写 API 地址和模型 ID。", "warning");
+      return false;
+    }
+
+    state.aiConnectionPhase = testAfter ? "testing" : "idle";
+    state.aiConnectionError = "";
+    if (!testAfter) state.aiConnectionVerifiedSignature = "";
+    setAiFormBusy(true, testAfter);
+    renderAiStatus();
+    let settingsSaved = false;
+    try {
+      let response;
+      if (state.demo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 280));
+        const previous = aiStatus();
+        const sameCredentialSlot = aiCredentialSlotSignature(previous.provider, previous.base_url)
+          === aiCredentialSlotSignature(providerId, baseUrl);
+        const credentialConfigured = clearApiKey
+          ? false
+          : apiKey
+            ? true
+            : sameCredentialSlot && Boolean(previous.credential_configured);
+        response = {
+          ai: {
+            ...previous,
+            provider: providerId,
+            provider_label: provider?.label || providerId,
+            base_url: baseUrl,
+            model,
+            requires_api_key: provider?.requires_api_key !== false,
+            credential_configured: credentialConfigured,
+            connection_ready: credentialConfigured || provider?.requires_api_key === false,
+          },
+        };
+      } else {
+        response = await api("/api/ai/settings", {
+          method: "POST",
+          body: {
+            provider: providerId,
+            base_url: baseUrl,
+            model,
+            api_key: clearApiKey ? "" : apiKey,
+            clear_api_key: clearApiKey,
+          },
+        });
+      }
+      settingsSaved = true;
+      updateAiConfigStatus(response.ai || response.config?.ai || response);
+      state.aiFormHydrated = false;
+      $("#aiApiKeyInput").type = "password";
+      $("#toggleAiKeyVisibility").textContent = "显示";
+      $("#toggleAiKeyVisibility").setAttribute("aria-pressed", "false");
+      hydrateAiForm();
+      renderAiStatus();
+
+      if (clearApiKey) {
+        state.aiConnectionPhase = "idle";
+        state.aiConnectionVerifiedSignature = "";
+        toast("已移除当前模型服务的 API Key。");
+      } else if (testAfter) {
+        if (state.demo) await new Promise((resolve) => window.setTimeout(resolve, 360));
+        else await api("/api/ai/test", { method: "POST", body: { consent: true } });
+        state.aiConnectionPhase = "idle";
+        state.aiConnectionVerifiedSignature = aiSavedSignature(aiStatus());
+        toast(`${aiStatus().provider_label || "AI 大模型"} 连接测试通过；只发送了虚构测试样本。`);
+      } else {
+        state.aiConnectionPhase = "idle";
+        state.aiConnectionVerifiedSignature = "";
+        toast("AI 大模型设置已保存。");
+      }
+      renderAiStatus();
+      return true;
+    } catch (error) {
+      const title = settingsSaved ? "设置已保存，但连接测试失败" : "AI 大模型设置未保存";
+      state.aiConnectionPhase = settingsSaved ? "failed" : "save-failed";
+      state.aiConnectionError = errorMessage(error);
+      state.aiConnectionVerifiedSignature = "";
+      renderAiStatus();
+      showNotice(title, `${errorMessage(error)} 本地分析仍可正常使用。`, "error");
+      return false;
+    } finally {
+      setAiFormBusy(false, testAfter);
+      renderAiStatus();
+    }
+  }
+
+  function confirmClearAiKey() {
+    const content = element("div");
+    content.append(
+      element("p", "", "将移除当前模型服务保存在本机的 API Key。模型与接口地址会保留。"),
+      element("p", "boundary-note", "这不会删除磁盘文件，也不会影响本地规则分析。"),
+    );
+    showDialog({
+      kicker: "密钥管理",
+      title: "移除 API Key？",
+      content,
+      confirmLabel: "移除密钥",
+      dangerous: true,
+      onConfirm: () => submitAiSettings({ clearApiKey: true }),
+    });
+  }
+
+  function toggleAiKeyVisibility() {
+    const input = $("#aiApiKeyInput");
+    const button = $("#toggleAiKeyVisibility");
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    button.textContent = reveal ? "隐藏" : "显示";
+    button.setAttribute("aria-label", reveal ? "隐藏 API Key" : "显示 API Key");
+    button.setAttribute("aria-pressed", String(reveal));
   }
 
   function aiPreviewPayload(item) {
@@ -1172,39 +1856,23 @@
       || null;
     const content = element("div");
     content.append(
-      element("p", "", "下面是一次智能解释允许发送的完整字段示例。不会包含完整绝对路径、文件内容、用户名或 API 密钥。"),
+      element("p", "", "下面是本次 AI 解释允许发送的完整字段预览。末级目录名仍可能敏感；不会包含完整绝对路径、文件内容、用户名或 API 密钥。"),
       element("pre", "", JSON.stringify(aiPreviewPayload(item), null, 2)),
-      element("p", "boundary-note", "此窗口只做预览，没有向 DeepSeek 发起请求。"),
+      element("p", "boundary-note", "此窗口只做预览，没有向任何模型服务发起请求。"),
     );
-    showDialog({ kicker: "发送前可见", title: "智能解释载荷预览", content });
-  }
-
-  async function testAiConnection() {
-    const button = $("#testAiButton");
-    button.disabled = true;
-    button.textContent = "正在测试…";
-    try {
-      if (state.demo) await new Promise((resolve) => window.setTimeout(resolve, 420));
-      else await api("/api/ai/test", { method: "POST", body: { consent: true } });
-      toast("DeepSeek-FLASH 连接测试通过。没有发送目录信息。");
-    } catch (error) {
-      showNotice("智能解释连接失败", `${errorMessage(error)} 本地分析仍可正常使用。`, "error");
-    } finally {
-      button.textContent = "测试连接";
-      button.disabled = false;
-    }
+    showDialog({ kicker: "发送前可见", title: "AI 大模型载荷预览", content });
   }
 
   async function requestAiExplanation(item) {
     if (!state.aiEnabled) {
       const content = element("div");
       content.append(
-        element("p", "", "智能解释当前关闭。开启后只会发送目录末级名称和聚合特征，不发送完整路径或文件内容。"),
+        element("p", "", "AI 大模型解释当前关闭。开启后会最小化发送末级目录名和聚合特征；末级名称仍可能包含敏感信息。"),
         element("p", "boundary-note", "AI 只补充解释，不会把这个目录变成可直接清理项目。"),
       );
       showDialog({
         kicker: "隐私确认",
-        title: "开启本次会话的智能解释",
+        title: "开启本次会话的 AI 大模型解释",
         content,
         confirmLabel: "开启并继续",
         onConfirm: () => {
@@ -1217,7 +1885,7 @@
       return;
     }
 
-    toast("正在请求智能解释；本地扫描结果保持可用。");
+    toast("正在请求 AI 大模型解释；本地扫描结果保持可用。");
     try {
       const result = state.demo
         ? createDemoAiResult()
@@ -1229,26 +1897,19 @@
               consent: true,
             },
           });
-      const original = semanticOf(item);
       const incoming = result.result || result.semantic || result.explanation || result;
-      const incomingRisk = normalizedRisk(incoming.risk);
-      const preservedRisk = riskOrder[incomingRisk] > riskOrder[normalizedRisk(original.risk)] ? incomingRisk : normalizedRisk(original.risk);
-      item.semantic = {
+      // Only explanation fields are copied. AI risk/action/executable fields never enter local semantics or cleanup state.
+      item.ai_assist = normalizeAiAssist({
         ...incoming,
-        risk: preservedRisk,
-        method: "智能解释 · 待确认",
-        confidence: Math.min(Number(incoming.confidence || .5), .85),
-        ai_eligible: false,
-        privacy_note: incoming.privacy_note || "只发送目录末级名称、大小/数量区间、扩展名比例和结构标记；未发送完整路径或文件内容。",
-      };
-      delete item.__diskSenseSearchText;
+        received_at: new Date().toISOString(),
+      });
       renderDirectories();
       renderOverviewDirectories();
       renderStrata();
       selectDirectory(item);
-      toast("智能解释已返回，仍需人工确认。清理安全等级没有提高。");
+      toast("AI 大模型解释已返回，仍需人工确认。清理安全等级没有提高。");
     } catch (error) {
-      showNotice("智能解释暂时不可用", `${errorMessage(error)} 本地分析已正常保留。`, "error");
+      showNotice("AI 大模型解释暂时不可用", `${errorMessage(error)} 本地分析已正常保留。`, "error");
     }
   }
 
@@ -1416,13 +2077,29 @@
     const selected = state.suggestions.filter((row) => state.selectedSuggestions.has(String(row.id)));
     const executable = selected.filter((row) => row.executable);
     const blockers = selected.filter((row) => !row.executable).map((row) => ({ id: row.id, path: row.path, reason: "该项只能提供建议，不能由工具自动处理。" }));
+    const demoChecks = [
+      "授权来自本地清理策略",
+      "风险等级为低",
+      "动作仅限可回滚隔离",
+      "路径未命中硬保护区",
+      "近期内容保护已通过",
+      "目录树无重解析点",
+      "来源状态快照已绑定",
+    ];
     return {
       preview_id: `demo-${Date.now()}`,
       selected_count: selected.length,
       executable_count: executable.length,
       estimated_bytes: executable.reduce((sum, row) => sum + Number(row.size_bytes || 0), 0),
       confirmation_phrase: `确认隔离 ${executable.length} 项`,
-      items: executable,
+      items: executable.map((row) => ({
+        ...row,
+        safety_receipt: {
+          authority: "local-policy",
+          ai_involved: false,
+          checks: demoChecks.map((label, index) => ({ id: `demo-${index + 1}`, label, passed: true })),
+        },
+      })),
       blockers,
     };
   }
@@ -1447,14 +2124,33 @@
       risk: "High",
       advice: "先确认对应应用是否仍在使用，不要直接删除整个目录。",
       confidence: .68,
-      evidence: [{ source: "智能解释 · 待确认", detail: "目录末级名称和聚合扩展名特征与离线资源包相近。" }],
+      evidence: [{ source: "AI 大模型 · 待确认", detail: "目录末级名称和聚合扩展名特征与离线资源包相近。" }],
+      provider: "deepseek",
+      provider_label: "DeepSeek",
+      model: "deepseek-chat",
     };
   }
 
   function loadDemoData() {
     const gib = 1024 ** 3;
     state.config = {
-      ai: { credential_configured: true, model: "deepseek-v4-flash", enabled: false },
+      ai: {
+        credential_configured: true,
+        connection_ready: true,
+        provider: "deepseek",
+        provider_label: "DeepSeek",
+        base_url: "https://api.deepseek.com",
+        model: "deepseek-chat",
+        enabled: false,
+        requires_api_key: true,
+        providers: [
+          { id: "deepseek", label: "DeepSeek", region: "国内", default_base_url: "https://api.deepseek.com", default_model: "deepseek-chat", models: ["deepseek-chat", "deepseek-reasoner"], requires_api_key: true, model_placeholder: "输入模型 ID" },
+          { id: "openai", label: "OpenAI", region: "国际", default_base_url: "https://api.openai.com/v1", default_model: "gpt-4.1-mini", models: ["gpt-4.1-mini", "gpt-4.1"], requires_api_key: true, model_placeholder: "输入模型 ID" },
+          { id: "anthropic", label: "Anthropic · Claude", region: "国际", default_base_url: "https://api.anthropic.com/v1", default_model: "claude-sonnet-4-5", models: ["claude-sonnet-4-5", "claude-haiku-4-5"], requires_api_key: true, model_placeholder: "输入模型 ID" },
+          { id: "ollama", label: "Ollama · 本机模型", region: "本地", default_base_url: "http://127.0.0.1:11434/v1", default_model: "qwen3:8b", models: ["qwen3:8b", "llama3.2:3b"], requires_api_key: false, model_placeholder: "输入本机模型 ID" },
+          { id: "custom", label: "自定义 OpenAI 兼容接口", region: "自定义", default_base_url: "", default_model: "", models: [], requires_api_key: true, model_placeholder: "输入服务商给出的模型 ID" },
+        ],
+      },
       cleanup: { execution_enabled: true },
     };
     state.drives = [
@@ -1520,7 +2216,7 @@
         {
           id: "DIR-UNKNOWN", drive: "D:", depth: 1, path: "D:\\arc_store_0115", name: "arc_store_0115", size_bytes: 6.2 * gib, file_count: 9840,
           semantic: {
-            label: "暂未识别", category: "待确认", owner: "未知", description: "本地知识库没有找到足够证据。", risk: "High", advice: "先查看内部文件类型或使用智能解释，不要直接删除。", confidence: .28, method: "暂无可靠依据", ai_eligible: true, evidence: [],
+            label: "暂未识别", category: "待确认", owner: "未知", description: "本地知识库没有找到足够证据。", risk: "High", advice: "先查看内部文件类型或使用 AI 大模型解释，不要直接删除。", confidence: .28, method: "暂无可靠依据", ai_eligible: true, evidence: [],
           },
         },
       ],
@@ -1583,10 +2279,18 @@
       state.aiEnabled = event.target.checked;
       sessionStorage.setItem("diskSense.aiEnabled", String(state.aiEnabled));
       renderAiStatus();
-      toast(state.aiEnabled ? "本次会话已允许智能解释；仍需逐个确认发送。" : "智能解释已关闭，继续使用本地规则。" );
+      toast(state.aiEnabled ? "本次会话已允许 AI 大模型解释；仍需逐个确认发送。" : "AI 大模型解释已关闭，继续使用本地规则。" );
     });
+    $("#aiProviderSelect").addEventListener("change", applyProviderDefaults);
+    $("#aiModelInput").addEventListener("input", markAiDraftChanged);
+    $("#aiBaseUrlInput").addEventListener("input", markAiDraftChanged);
+    $("#aiApiKeyInput").addEventListener("input", markAiDraftChanged);
+    $("#refreshAiModelsButton").addEventListener("click", refreshAiModels);
+    $("#toggleAiKeyVisibility").addEventListener("click", toggleAiKeyVisibility);
     $("#previewAiPayloadButton").addEventListener("click", showAiPayloadPreview);
-    $("#testAiButton").addEventListener("click", testAiConnection);
+    $("#clearAiKeyButton").addEventListener("click", confirmClearAiKey);
+    $("#saveAiSettingsButton").addEventListener("click", () => submitAiSettings());
+    $("#saveAndTestAiButton").addEventListener("click", () => submitAiSettings({ testAfter: true }));
     $$("[data-help='strata']").forEach((button) => button.addEventListener("click", () => {
       const content = element("div");
       content.append(
@@ -1596,8 +2300,10 @@
       showDialog({ kicker: "图表说明", title: "空间分布表示什么", content });
     }));
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closeInspectorDrawer(true);
+      if (event.key === "Escape" && !$("#appDialog")?.open) closeInspectorDrawer(true);
+      trapInspectorFocus(event);
     });
+    document.addEventListener("focusin", containInspectorFocus);
   }
 
   async function bootstrap() {

@@ -16,10 +16,7 @@ def make_test_project(root: Path) -> Path:
     frontend.mkdir(parents=True)
     for name in ("knowledge_base.json", "user_labels.json", "settings.json"):
         shutil.copy2(SOURCE_ROOT / "data" / name, data / name)
-    key_file = root / "fake-deepseek.txt"
-    key_file.write_text("https://api.deepseek.com\nmodel: deepseek-v4-flash\nsk-test-secret-1234567890\n", encoding="utf-8")
     settings = json.loads((data / "settings.json").read_text(encoding="utf-8"))
-    settings["ai"]["credential_file"] = str(key_file)
     settings["scan"].update(
         {
             "minimum_folder_mb": 1,

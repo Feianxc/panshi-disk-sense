@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import os
 import secrets
 import shutil
+import stat as stat_module
+import threading
 import time
-import copy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .manifest_security import ManifestIntegrityError, ManifestKeyError, ManifestSecurity
 from .scanner import DirStat, _is_reparse
 from .semantics import SemanticEngine
 
@@ -59,6 +63,106 @@ DYNAMIC_CACHE_MIN_BYTES = 1 * 1024**2
 DYNAMIC_CACHE_LIMIT = 120
 MINIMUM_EXECUTION_AGE_DAYS = 7
 
+LOCAL_POLICY_AUTHORITY = "local-policy"
+LOCAL_EXECUTION_RULE_IDS = frozenset({"browser-cache", "nvidia-cache", "user-temp"})
+EXECUTION_POLICY_IDS = frozenset(
+    {
+        "local.user-temp.v1",
+        "local.nvidia-dxcache.v1",
+        "local.nvidia-glcache.v1",
+        "local.amd-dxcache.v1",
+        "local.amd-glcache.v1",
+        "local.amd-vkcache.v1",
+        "local.directx-shader-cache.v1",
+        "local.crash-dumps.v1",
+        "local.node-gyp-cache.v1",
+        "local.dynamic-app-cache.v1",
+    }
+)
+SAFETY_RECEIPT_CHECKS: tuple[tuple[str, str], ...] = (
+    ("authority.local-policy", "授权来自本地清理策略"),
+    ("risk.low", "风险等级为低"),
+    ("action.quarantine-only", "动作仅限可回滚隔离"),
+    ("path.not-hard-protected", "路径未命中硬保护区"),
+    ("age.minimum-passed", "近期内容保护已通过"),
+    ("path.no-reparse", "目录树无重解析点"),
+    ("source.snapshot-bound", "来源状态快照已绑定"),
+)
+
+SENSITIVE_FILE_REASONS: tuple[tuple[str, frozenset[str]], ...] = (
+    (
+        "个人文档或媒体文件保护，已跳过。",
+        frozenset(
+            {
+                ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".rtf",
+                ".odt", ".ods", ".odp", ".txt", ".md", ".csv",
+                ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".raw",
+                ".mp3", ".wav", ".flac", ".aac", ".m4a", ".mp4", ".mkv", ".avi", ".mov",
+            }
+        ),
+    ),
+    (
+        "设计、CAD 或工程文件保护，已跳过。",
+        frozenset(
+            {
+                ".psd", ".ai", ".indd", ".xd", ".fig", ".sketch", ".blend", ".max",
+                ".ma", ".mb", ".dwg", ".dxf", ".dwt", ".step", ".stp", ".iges", ".igs",
+                ".stl", ".obj", ".fbx", ".3ds", ".skp", ".sldprt", ".sldasm", ".ipt",
+                ".iam", ".rvt", ".ifc", ".prproj", ".aep", ".kicad_sch", ".kicad_pcb",
+            }
+        ),
+    ),
+    (
+        "数据库或密钥文件保护，已跳过。",
+        frozenset(
+            {
+                ".db", ".sqlite", ".sqlite3", ".mdb", ".accdb", ".sql", ".dump",
+                ".key", ".pem", ".pfx", ".p12", ".kdbx", ".keystore", ".cer", ".crt",
+            }
+        ),
+    ),
+    (
+        "脚本或可执行文件保护，已跳过。",
+        frozenset(
+            {
+                ".exe", ".com", ".msi", ".msix", ".appx", ".dll", ".sys", ".drv", ".cpl",
+                ".scr", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js",
+                ".jse", ".wsf", ".hta", ".reg", ".sh", ".bash", ".zsh", ".fish", ".py",
+                ".pyw", ".rb", ".pl", ".php", ".jar",
+            }
+        ),
+    ),
+    (
+        "存档、备份或压缩包保护，已跳过。",
+        frozenset(
+            {
+                ".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".tbz",
+                ".iso", ".cab", ".bak", ".backup", ".old", ".orig", ".save", ".sav",
+                ".world", ".vhd", ".vhdx", ".wim", ".esd",
+            }
+        ),
+    ),
+)
+
+SENSITIVE_CREDENTIAL_NAMES = frozenset(
+    {
+        ".env", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "credentials",
+        "credentials.json", "secrets.json",
+    }
+)
+
+SENSITIVE_DIRECTORY_MARKERS = frozenset(
+    {
+        "archive", "archives", "backup", "backups", "document", "documents", "profile", "profiles",
+        "project", "projects", "save", "saved", "savegame", "savegames", "saves", "userdata",
+        "userfiles", "workspace", "workspaces", "world", "worlds", "备份", "存档", "工程", "文档",
+        "工作区", "项目",
+    }
+)
+
+SENSITIVE_DIRECTORY_REASON = "疑似存档、备份或个人数据目录保护，已跳过。"
+SENSITIVE_CREDENTIAL_REASON = "数据库或密钥文件保护，已跳过。"
+
 
 def _execution_age_blocked(stat: DirStat, now: float | None = None) -> bool:
     """Fail closed when a directory is incomplete, undated, or recently changed."""
@@ -90,6 +194,32 @@ def _apply_age_guard(policy: dict[str, Any], stat: DirStat) -> dict[str, Any]:
 def _path_tokens(path: str) -> list[str]:
     _drive, tail = os.path.splitdrive(os.path.normpath(path))
     return [token.casefold() for token in tail.replace("/", "\\").split("\\") if token]
+
+
+def _sensitive_file_reason(file_path: str, source_root: str) -> str | None:
+    """Return a stable skip reason for user-owned or executable file types."""
+
+    try:
+        relative = os.path.relpath(os.path.abspath(file_path), os.path.abspath(source_root))
+    except ValueError:
+        return "文件路径超出候选目录，已跳过。"
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+        return "文件路径超出候选目录，已跳过。"
+
+    parts = [part for part in relative.replace("\\", "/").split("/") if part]
+    for part in parts[:-1]:
+        marker = "".join(character for character in part.casefold() if character.isalnum())
+        if marker in SENSITIVE_DIRECTORY_MARKERS:
+            return SENSITIVE_DIRECTORY_REASON
+
+    filename = os.path.basename(file_path).casefold()
+    if filename in SENSITIVE_CREDENTIAL_NAMES or filename.startswith(".env."):
+        return SENSITIVE_CREDENTIAL_REASON
+    extension = os.path.splitext(filename)[1]
+    for reason, extensions in SENSITIVE_FILE_REASONS:
+        if extension in extensions:
+            return reason
+    return None
 
 
 def _is_codex_core(path: str) -> bool:
@@ -191,12 +321,84 @@ def _owner_name(path: str) -> str:
     return "所属应用"
 
 
+def _local_authorization_fields_valid(row: dict[str, Any]) -> bool:
+    return (
+        row.get("authorization_source") == LOCAL_POLICY_AUTHORITY
+        and str(row.get("policy_id", "")) in EXECUTION_POLICY_IDS
+        and row.get("ai_involved") is False
+    )
+
+
+def _execution_policy_authorized(row: dict[str, Any]) -> bool:
+    return (
+        row.get("executable") is True
+        and str(row.get("risk", "")) == "Low"
+        and str(row.get("action", "")) == "quarantine_contents"
+        and _local_authorization_fields_valid(row)
+        and not _is_hard_protected(str(row.get("path", "")))
+    )
+
+
+def _build_safety_receipt(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "authority": LOCAL_POLICY_AUTHORITY,
+        "policy_id": str(row["policy_id"]),
+        "ai_involved": False,
+        "checks": [
+            {"id": check_id, "passed": True, "label": label}
+            for check_id, label in SAFETY_RECEIPT_CHECKS
+        ],
+    }
+
+
+def _safety_receipt_valid(row: dict[str, Any]) -> bool:
+    receipt = row.get("safety_receipt")
+    if not isinstance(receipt, dict):
+        return False
+    if (
+        receipt.get("authority") != LOCAL_POLICY_AUTHORITY
+        or receipt.get("policy_id") != row.get("policy_id")
+        or receipt.get("ai_involved") is not False
+    ):
+        return False
+    checks = receipt.get("checks")
+    if not isinstance(checks, list) or len(checks) != len(SAFETY_RECEIPT_CHECKS):
+        return False
+    expected = dict(SAFETY_RECEIPT_CHECKS)
+    observed: dict[str, dict[str, Any]] = {}
+    for check in checks:
+        if not isinstance(check, dict) or not isinstance(check.get("id"), str):
+            return False
+        observed[str(check["id"])] = check
+    if set(observed) != set(expected):
+        return False
+    return all(
+        observed[check_id].get("passed") is True
+        and observed[check_id].get("label") == label
+        for check_id, label in SAFETY_RECEIPT_CHECKS
+    )
+
+
+def _dynamic_semantic_authorized(semantic: dict[str, Any]) -> bool:
+    return (
+        str(semantic.get("rule_id", "")) in LOCAL_EXECUTION_RULE_IDS
+        and str(semantic.get("risk", "")) in {"Low", "Medium"}
+        and semantic.get("ai_involved", False) is False
+    )
+
+
 def _decorate_suggestion(row: dict[str, Any]) -> dict[str, Any]:
     """Keep risk, execution permission and reclaim estimate independent."""
 
     action = str(row.get("action", "manual_review"))
     risk = str(row.get("risk", "High"))
-    executable = bool(row.get("executable")) and risk == "Low" and action == "quarantine_contents"
+    executable = (
+        row.get("executable") is True
+        and risk == "Low"
+        and action == "quarantine_contents"
+        and _local_authorization_fields_valid(row)
+        and not _is_hard_protected(str(row.get("path", "")))
+    )
     size = max(0, int(row.get("size_bytes", 0)))
     estimate_allowed = action != "manual_review"
     estimated = size if estimate_allowed else 0
@@ -218,6 +420,11 @@ def _decorate_suggestion(row: dict[str, Any]) -> dict[str, Any]:
             "permanent_release_bytes": 0,
         }
     )
+    row.pop("safety_receipt", None)
+    if not executable:
+        row.pop("authorization_source", None)
+        row.pop("policy_id", None)
+        row.pop("ai_involved", None)
     return row
 
 
@@ -237,12 +444,99 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(temp, path)
 
 
+def _mtime_ns(file_stat: os.stat_result) -> int:
+    return int(getattr(file_stat, "st_mtime_ns", int(file_stat.st_mtime * 1_000_000_000)))
+
+
+def _identity_record(path: str, relative_path: str) -> dict[str, Any]:
+    """Return the stable local identity fields used by Preview and the WAL."""
+
+    file_stat = os.stat(path, follow_symlinks=False)
+    mode = int(file_stat.st_mode)
+    if stat_module.S_ISDIR(mode):
+        entry_type = "directory"
+    elif stat_module.S_ISREG(mode):
+        entry_type = "file"
+    else:
+        entry_type = "other"
+    return {
+        "relative_path": relative_path.replace("\\", "/"),
+        "st_dev": int(file_stat.st_dev),
+        "st_ino": int(file_stat.st_ino),
+        "size_bytes": max(0, int(file_stat.st_size)),
+        "mtime_ns": _mtime_ns(file_stat),
+        "type": entry_type,
+    }
+
+
+def _identity_without_relative(identity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: identity.get(key)
+        for key in ("st_dev", "st_ino", "size_bytes", "mtime_ns", "type")
+    }
+
+
+def _sha256_file(path: str, expected_identity: dict[str, Any] | None = None) -> str:
+    """Hash one regular file and reject identity changes during the read."""
+
+    relative = str((expected_identity or {}).get("relative_path", ""))
+    before = _identity_record(path, relative)
+    if before["type"] != "file" or _is_reparse(path):
+        raise OSError("目标不是普通文件或已变为重解析点。")
+    if (
+        expected_identity is not None
+        and _identity_without_relative(before) != _identity_without_relative(expected_identity)
+    ):
+        raise OSError("文件身份已发生变化。")
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    after = _identity_record(path, relative)
+    if _identity_without_relative(after) != _identity_without_relative(before):
+        raise OSError("文件在内容校验期间发生变化。")
+    return digest.hexdigest()
+
+
+def _path_lexists(path: str | Path) -> bool:
+    return os.path.lexists(os.fspath(path))
+
+
+def _path_chain_is_safe(path: str | Path, root: str | Path) -> bool:
+    """Reject lexical escapes and reparse points anywhere below ``root``."""
+
+    candidate = Path(os.path.abspath(os.fspath(path)))
+    boundary = Path(os.path.abspath(os.fspath(root)))
+    if not _is_under(str(candidate), str(boundary)):
+        return False
+    try:
+        relative = candidate.relative_to(boundary)
+    except ValueError:
+        return False
+    current = boundary
+    if not current.is_dir() or _is_reparse(str(current)):
+        return False
+    for index, part in enumerate(relative.parts):
+        current = current / part
+        if not _path_lexists(current):
+            continue
+        if _is_reparse(str(current)):
+            return False
+        if index < len(relative.parts) - 1 and not current.is_dir():
+            return False
+    return True
+
+
 def _known_specs(home: str) -> list[dict[str, Any]]:
     local = os.path.join(home, "AppData", "Local")
     roaming = os.path.join(home, "AppData", "Roaming")
     return [
         {
             "name": "用户临时文件",
+            "policy_id": "local.user-temp.v1",
             "path": os.path.join(local, "Temp"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -299,6 +593,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "NVIDIA DXCache",
+            "policy_id": "local.nvidia-dxcache.v1",
             "path": os.path.join(local, "NVIDIA", "DXCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -306,6 +601,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "NVIDIA OpenGL 着色器缓存",
+            "policy_id": "local.nvidia-glcache.v1",
             "path": os.path.join(local, "NVIDIA", "GLCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -313,6 +609,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "AMD DirectX 着色器缓存",
+            "policy_id": "local.amd-dxcache.v1",
             "path": os.path.join(local, "AMD", "DxCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -320,6 +617,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "AMD OpenGL 着色器缓存",
+            "policy_id": "local.amd-glcache.v1",
             "path": os.path.join(local, "AMD", "GLCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -327,6 +625,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "AMD Vulkan 着色器缓存",
+            "policy_id": "local.amd-vkcache.v1",
             "path": os.path.join(local, "AMD", "VkCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -334,6 +633,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "DirectX 着色器缓存",
+            "policy_id": "local.directx-shader-cache.v1",
             "path": os.path.join(local, "D3DSCache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -341,6 +641,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "崩溃转储",
+            "policy_id": "local.crash-dumps.v1",
             "path": os.path.join(local, "CrashDumps"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -348,6 +649,7 @@ def _known_specs(home: str) -> list[dict[str, Any]]:
         },
         {
             "name": "node-gyp 编译头文件缓存",
+            "policy_id": "local.node-gyp-cache.v1",
             "path": os.path.join(local, "node-gyp", "Cache"),
             "risk": "Low",
             "action": "quarantine_contents",
@@ -448,6 +750,7 @@ def _dynamic_cache_policy(path: str) -> dict[str, Any] | None:
         return None
     return {
         **base,
+        "policy_id": "local.dynamic-app-cache.v1",
         "risk": "Low",
         "action": "quarantine_contents",
         "executable": True,
@@ -560,6 +863,9 @@ def build_suggestions(
                 "risk": policy["risk"],
                 "action": policy["action"],
                 "executable": policy["executable"],
+                "authorization_source": LOCAL_POLICY_AUTHORITY,
+                "policy_id": policy.get("policy_id", ""),
+                "ai_involved": False,
                 "instructions": policy["instructions"],
                 "semantic": semantic,
                 "group_key": "known:" + str(policy["name"]),
@@ -590,11 +896,7 @@ def build_suggestions(
             continue
         policy = _apply_age_guard(policy, stat)
         semantic = semantics.explain(path)
-        if policy["executable"] and (
-            str(semantic.get("rule_id", "")) not in {"browser-cache", "nvidia-cache", "user-temp"}
-            or str(semantic.get("risk", "")) not in {"Low", "Medium"}
-            or str(semantic.get("method", "")).casefold() in {"deepseek", "ai"}
-        ):
+        if policy["executable"] and not _dynamic_semantic_authorized(semantic):
             continue
         cache_hits.append((stat.total_bytes, path, stat))
 
@@ -623,6 +925,8 @@ def build_suggestions(
         if group_counts.get(group_key, 0) >= 8:
             continue
         semantic = semantics.explain(path)
+        if policy["executable"] and not _dynamic_semantic_authorized(semantic):
+            continue
         rows.append(
             _decorate_suggestion(
                 {
@@ -633,6 +937,9 @@ def build_suggestions(
                 "risk": policy["risk"],
                 "action": policy["action"],
                 "executable": policy["executable"],
+                "authorization_source": LOCAL_POLICY_AUTHORITY,
+                "policy_id": policy.get("policy_id", ""),
+                "ai_involved": False,
                 "instructions": policy["instructions"],
                 "semantic": semantic,
                 "group_key": policy["group_key"],
@@ -706,10 +1013,224 @@ def build_suggestions(
 
 
 class PlanStore:
-    def __init__(self, data_root: Path, cleanup_settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        data_root: Path,
+        cleanup_settings: dict[str, Any],
+        *,
+        manifest_security: ManifestSecurity | None = None,
+    ) -> None:
         self.data_root = data_root
         self.cleanup_settings = cleanup_settings
         self._plans: dict[str, dict[str, Any]] = {}
+        self._plans_lock = threading.RLock()
+        # File moves and restores are globally serialized.  Different Preview
+        # tickets may overlap even when their identifiers differ, so guarding
+        # only the in-memory ticket map is not sufficient.
+        self._file_operation_lock = threading.Lock()
+        self._manifest_security = manifest_security or ManifestSecurity(self.data_root)
+        self._purge_startup_preview_artifacts()
+        self._incomplete_executions = self._discover_incomplete_executions()
+
+    def _manifest_root(self) -> Path:
+        return self.data_root / "manifests"
+
+    def _manifest_path(self, execution_id: str) -> Path:
+        return self._manifest_root() / f"{execution_id}.json"
+
+    def _discover_incomplete_executions(self) -> list[dict[str, Any]]:
+        """Identify, but never delete or silently rewrite, interrupted WALs."""
+
+        root = self._manifest_root()
+        if not root.is_dir():
+            return []
+        incomplete_states = {
+            "prepared",
+            "running",
+            "partial",
+            "rollback_running",
+            "rollback_partial",
+        }
+        rows: list[dict[str, Any]] = []
+        for path in sorted(root.glob("exec-*.json")):
+            if path.name.endswith(".rollback.json"):
+                continue
+            try:
+                payload = self._manifest_security.read(path, require_signed=False)
+                if "integrity" not in payload:
+                    continue
+                state = str(payload.get("state", ""))
+                if state not in incomplete_states:
+                    continue
+                rows.append(
+                    {
+                        "execution_id": str(payload.get("execution_id", path.stem)),
+                        "state": state,
+                        "created_at": payload.get("created_at"),
+                        "moved_files": int(payload.get("moved_files", 0)),
+                        "moved_bytes": int(payload.get("moved_bytes", 0)),
+                        "failure_count": len(list(payload.get("failures", []))),
+                        "manifest_path": str(path.resolve()),
+                    }
+                )
+            except (OSError, ValueError, ManifestIntegrityError, ManifestKeyError):
+                rows.append(
+                    {
+                        "execution_id": path.stem,
+                        "state": "integrity_error",
+                        "created_at": None,
+                        "moved_files": 0,
+                        "moved_bytes": 0,
+                        "failure_count": 1,
+                        "manifest_path": str(path.resolve()),
+                    }
+                )
+        return rows
+
+    def incomplete_executions(self) -> list[dict[str, Any]]:
+        """Return the startup recovery queue for the application history view."""
+
+        return copy.deepcopy(self._incomplete_executions)
+
+    def execution_history(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Return a bounded, integrity-aware summary for the local history view.
+
+        Signed manifests are verified before any field is trusted.  Legacy
+        unsigned manifests remain visible for audit continuity, but are
+        explicitly marked read-only and never become rollback capabilities.
+        """
+
+        bounded_limit = max(1, min(int(limit), 500))
+        root = self._manifest_root()
+        if not root.is_dir():
+            return []
+        rows: list[dict[str, Any]] = []
+        for path in sorted(root.glob("exec-*.json"), reverse=True):
+            if len(rows) >= bounded_limit:
+                break
+            if path.name.endswith(".rollback.json"):
+                continue
+            try:
+                payload = self._manifest_security.read(path, require_signed=False)
+                signed = isinstance(payload.get("integrity"), dict)
+                raw_state = str(payload.get("state", ""))
+                legacy_rolled_back = (root / f"{path.stem}.rollback.json").is_file()
+                state = (
+                    raw_state
+                    if signed and raw_state
+                    else "rolled_back"
+                    if legacy_rolled_back
+                    else "legacy_read_only"
+                )
+                failures = payload.get("failures", [])
+                rollback_failures = payload.get("rollback_failures", [])
+                if not isinstance(failures, list):
+                    failures = []
+                if not isinstance(rollback_failures, list):
+                    rollback_failures = []
+                rollback_available = bool(
+                    signed
+                    and state
+                    in {
+                        "prepared",
+                        "running",
+                        "succeeded",
+                        "partial",
+                        "rollback_running",
+                        "rollback_partial",
+                    }
+                )
+                rows.append(
+                    {
+                        "execution_id": str(payload.get("execution_id", path.stem)),
+                        "created_at": payload.get("created_at"),
+                        "updated_at": payload.get("updated_at"),
+                        "mode": payload.get("mode"),
+                        "state": state,
+                        "moved_files": int(payload.get("moved_files", 0)),
+                        "moved_bytes": int(payload.get("moved_bytes", 0)),
+                        "failure_count": len(failures),
+                        "rollback_failure_count": len(rollback_failures),
+                        "rolled_back": state == "rolled_back",
+                        "rollback_available": rollback_available,
+                        "integrity_state": "verified" if signed else "legacy_unsigned",
+                        "incomplete": state
+                        in {
+                            "prepared",
+                            "running",
+                            "partial",
+                            "rollback_running",
+                            "rollback_partial",
+                        },
+                    }
+                )
+            except (OSError, ValueError, ManifestIntegrityError, ManifestKeyError):
+                rows.append(
+                    {
+                        "execution_id": path.stem,
+                        "created_at": None,
+                        "updated_at": None,
+                        "mode": "quarantine",
+                        "state": "integrity_error",
+                        "moved_files": 0,
+                        "moved_bytes": 0,
+                        "failure_count": 1,
+                        "rollback_failure_count": 0,
+                        "rolled_back": False,
+                        "rollback_available": False,
+                        "integrity_state": "invalid",
+                        "incomplete": True,
+                    }
+                )
+        return rows
+
+    def _plans_root(self) -> Path:
+        return self.data_root / "plans"
+
+    def _preview_path(self, preview_id: str) -> Path:
+        return self._plans_root() / f"preview-{preview_id}.json"
+
+    def _remove_preview_artifacts(self, preview_id: str) -> bool:
+        preview_path = self._preview_path(preview_id)
+        removed = True
+        for path in (preview_path, preview_path.with_suffix(preview_path.suffix + ".tmp")):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                removed = False
+        return removed
+
+    def _purge_startup_preview_artifacts(self) -> None:
+        plans_root = self._plans_root()
+        if not plans_root.is_dir():
+            return
+        for pattern in ("preview-*.json", "preview-*.json.tmp"):
+            for path in plans_root.glob(pattern):
+                try:
+                    if path.is_file() or path.is_symlink():
+                        path.unlink()
+                except OSError:
+                    pass
+
+    def _preview_ttl_seconds(self) -> int:
+        return max(1, int(self.cleanup_settings.get("preview_ttl_minutes", 30))) * 60
+
+    def _plan_is_expired(self, plan: dict[str, Any], now: float | None = None) -> bool:
+        reference = time.time() if now is None else now
+        return reference - float(plan["created_at_epoch"]) > self._preview_ttl_seconds()
+
+    def _purge_expired_plans_locked(self, now: float | None = None) -> None:
+        reference = time.time() if now is None else now
+        expired_ids = [
+            preview_id
+            for preview_id, plan in self._plans.items()
+            if self._plan_is_expired(plan, reference)
+        ]
+        for preview_id in expired_ids:
+            self._plans.pop(preview_id, None)
+            self._remove_preview_artifacts(preview_id)
 
     def _quarantine_root(self) -> Path:
         setting = Path(str(self.cleanup_settings.get("quarantine_root", "data/quarantine")))
@@ -732,10 +1253,7 @@ class PlanStore:
         advertised_executable = [
             row
             for row in selected
-            if bool(row.get("executable"))
-            and str(row.get("risk")) == "Low"
-            and str(row.get("action")) == "quarantine_contents"
-            and not _is_hard_protected(str(row.get("path", "")))
+            if _execution_policy_authorized(row)
         ]
         executable: list[dict[str, Any]] = []
         blockers: list[dict[str, Any]] = []
@@ -755,17 +1273,19 @@ class PlanStore:
             row["source_snapshot"] = snapshot
             row["size_bytes"] = int(snapshot["total_bytes"])
             row["size_gb"] = round(int(snapshot["total_bytes"]) / 1024**3, 3)
+            row["safety_receipt"] = _build_safety_receipt(row)
             executable.append(row)
         executable_ids = {str(row["id"]) for row in executable}
         for row in selected:
             if str(row["id"]) in executable_ids or str(row["id"]) in revalidation_blocked_ids:
                 continue
-            advertised = bool(row.get("executable"))
-            reason = (
-                "该路径命中系统、业务、微信或应用核心数据保护规则，禁止自动处理。"
-                if advertised and _is_hard_protected(str(row.get("path", "")))
-                else f"“{row.get('action_name') or ACTION_NAMES.get(str(row.get('action')), '人工核对后处理')}”只能提供建议，不能由盘识自动执行。"
-            )
+            advertised = row.get("executable") is True
+            if advertised and not _local_authorization_fields_valid(row):
+                reason = "缺少可信的本地策略授权字段，禁止执行。"
+            elif advertised and _is_hard_protected(str(row.get("path", ""))):
+                reason = "该路径命中系统、业务、微信或应用核心数据保护规则，禁止自动处理。"
+            else:
+                reason = f"“{row.get('action_name') or ACTION_NAMES.get(str(row.get('action')), '人工核对后处理')}”只能提供建议，不能由盘识自动执行。"
             blockers.append({"id": row["id"], "path": row["path"], "reason": reason})
         blockers.extend(
             {"id": item, "path": "", "reason": "建议编号不存在或已失效，请重新扫描。"}
@@ -821,18 +1341,46 @@ class PlanStore:
             "items": executable,
             "blockers": blockers,
         }
-        self._plans[preview_id] = preview
-        _atomic_json(self.data_root / "plans" / f"preview-{preview_id}.json", preview)
+        _atomic_json(self._preview_path(preview_id), preview)
+        with self._plans_lock:
+            self._purge_expired_plans_locked()
+            self._plans[preview_id] = copy.deepcopy(preview)
         return preview
 
     def _get_valid_plan(self, preview_id: str) -> dict[str, Any]:
-        plan = self._plans.get(preview_id)
-        if not plan:
-            raise ValueError("Preview 不存在或服务已重启，请重新生成。")
-        ttl = max(1, int(self.cleanup_settings.get("preview_ttl_minutes", 30))) * 60
-        if time.time() - float(plan["created_at_epoch"]) > ttl:
-            raise ValueError("Preview 已过期，请重新扫描并确认。")
-        return plan
+        with self._plans_lock:
+            plan = self._plans.get(preview_id)
+            if not plan:
+                raise ValueError("Preview 不存在或服务已重启，请重新生成。")
+            if self._plan_is_expired(plan):
+                self._plans.pop(preview_id, None)
+                self._remove_preview_artifacts(preview_id)
+                raise ValueError("Preview 已过期，请重新扫描并确认。")
+            self._purge_expired_plans_locked()
+            return plan
+
+    def _consume_plan(self, preview_id: str, confirmation_phrase: str) -> dict[str, Any]:
+        """Atomically validate and consume a one-use execution capability."""
+
+        with self._plans_lock:
+            plan = self._plans.get(preview_id)
+            if not plan:
+                raise ValueError("Preview 不存在或服务已重启，请重新生成。")
+            if self._plan_is_expired(plan):
+                self._plans.pop(preview_id, None)
+                self._remove_preview_artifacts(preview_id)
+                raise ValueError("Preview 已过期，请重新扫描并确认。")
+            if plan["blockers"]:
+                raise ValueError("Preview 含阻塞项，不能执行。")
+            if confirmation_phrase != plan["confirmation_phrase"]:
+                raise ValueError("确认文字不匹配。")
+            if not plan["items"]:
+                raise ValueError("没有可执行项目。")
+            self._plans.pop(preview_id, None)
+            if not self._remove_preview_artifacts(preview_id):
+                raise OSError("无法清理一次性 Preview 文件，拒绝执行。")
+            self._purge_expired_plans_locked()
+            return plan
 
     @staticmethod
     def _source_is_safe(path: str) -> bool:
@@ -844,8 +1392,8 @@ class PlanStore:
             return False
         return not _is_hard_protected(normalized)
 
-    def _inspect_execution_source(self, path: str) -> tuple[bool, dict[str, int], str]:
-        """Re-scan a selected directory and return a privacy-safe metadata snapshot."""
+    def _inspect_execution_source(self, path: str) -> tuple[bool, dict[str, Any], str]:
+        """Re-scan a directory and bind its stable local file identities."""
 
         normalized = _norm(path)
         if not self._source_is_safe(normalized):
@@ -856,40 +1404,55 @@ class PlanStore:
         file_count = 0
         directory_count = 0
         latest_mtime_ns = 0
-        stack = [normalized]
+        identity_rows: list[dict[str, Any]] = []
+        stack: list[tuple[str, str]] = [(normalized, ".")]
         while stack:
-            current = stack.pop()
+            current, relative = stack.pop()
             try:
                 if _is_reparse(current):
                     return False, {}, "目录树中出现重解析点"
-                current_stat = os.stat(current, follow_symlinks=False)
-                current_mtime_ns = int(getattr(current_stat, "st_mtime_ns", int(current_stat.st_mtime * 1e9)))
+                identity = _identity_record(current, relative)
+                current_mtime_ns = int(identity["mtime_ns"])
                 if current_mtime_ns <= 0:
-                    return False, {}, "目录修改时间未知"
+                    return False, {}, "文件或目录修改时间未知"
                 if current_mtime_ns >= cutoff_ns:
-                    return False, {}, f"目录最近 {minimum_days} 天内有变化"
+                    return False, {}, f"目录中存在最近 {minimum_days} 天内新增或修改的内容"
                 latest_mtime_ns = max(latest_mtime_ns, current_mtime_ns)
-                directory_count += 1
-                with os.scandir(current) as entries:
-                    for entry in entries:
-                        entry_stat = entry.stat(follow_symlinks=False)
-                        if _is_reparse(entry.path):
-                            return False, {}, "目录树中出现重解析点"
-                        entry_mtime_ns = int(
-                            getattr(entry_stat, "st_mtime_ns", int(entry_stat.st_mtime * 1e9))
+                if identity["type"] == "directory":
+                    directory_count += 1
+                    with os.scandir(current) as entries:
+                        children = sorted(
+                            list(entries),
+                            key=lambda entry: (entry.name.casefold(), entry.name),
+                            reverse=True,
                         )
-                        if entry_mtime_ns <= 0:
-                            return False, {}, "文件或目录修改时间未知"
-                        if entry_mtime_ns >= cutoff_ns:
-                            return False, {}, f"目录中存在最近 {minimum_days} 天内新增或修改的内容"
-                        latest_mtime_ns = max(latest_mtime_ns, entry_mtime_ns)
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(entry.path)
-                        else:
-                            total_bytes += max(0, int(entry_stat.st_size))
-                            file_count += 1
+                    for entry in children:
+                        child_relative = (
+                            entry.name
+                            if relative == "."
+                            else f"{relative.replace('\\', '/')}/{entry.name}"
+                        )
+                        stack.append((entry.path, child_relative))
+                elif identity["type"] == "file":
+                    total_bytes += int(identity["size_bytes"])
+                    file_count += 1
+                else:
+                    return False, {}, "目录树中出现非普通文件"
+                identity_rows.append(identity)
             except (OSError, ValueError) as exc:
                 return False, {}, f"读取目录元数据失败：{type(exc).__name__}"
+        identity_rows.sort(
+            key=lambda row: (
+                str(row["relative_path"]).casefold(),
+                str(row["relative_path"]),
+            )
+        )
+        identity_payload = json.dumps(
+            identity_rows,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
         return (
             True,
             {
@@ -898,22 +1461,264 @@ class PlanStore:
                 "directory_count": directory_count,
                 "latest_mtime_ns": latest_mtime_ns,
                 "minimum_age_days": minimum_days,
+                "identity_schema_version": 1,
+                "identity_entry_count": len(identity_rows),
+                "identity_sha256": hashlib.sha256(identity_payload).hexdigest(),
             },
             "安全复核通过",
         )
 
     def execute(self, preview_id: str, confirmation_phrase: str) -> dict[str, Any]:
+        if not self._file_operation_lock.acquire(blocking=False):
+            raise RuntimeError("已有隔离或恢复任务正在执行，请等待完成后重试。")
+        try:
+            return self._execute_locked(preview_id, confirmation_phrase)
+        finally:
+            self._file_operation_lock.release()
+
+    @staticmethod
+    def _same_volume(source: str | Path, destination_parent: str | Path) -> bool:
+        source_drive = os.path.splitdrive(os.path.abspath(os.fspath(source)))[0].casefold()
+        destination_drive = os.path.splitdrive(
+            os.path.abspath(os.fspath(destination_parent))
+        )[0].casefold()
+        if source_drive and destination_drive and source_drive != destination_drive:
+            return False
+        return int(os.stat(source, follow_symlinks=False).st_dev) == int(
+            os.stat(destination_parent, follow_symlinks=False).st_dev
+        )
+
+    @staticmethod
+    def _copy_file(source: str | Path, destination: str | Path) -> None:
+        # ``xb`` makes destination creation the authority check.  A competing
+        # file created after path preflight is preserved and causes a closed
+        # failure instead of being truncated by ``copyfile(..., 'wb')``.
+        with open(source, "rb") as source_handle, open(destination, "xb") as target_handle:
+            shutil.copyfileobj(source_handle, target_handle, length=1024 * 1024)
+            target_handle.flush()
+            os.fsync(target_handle.fileno())
+        shutil.copystat(source, destination, follow_symlinks=False)
+
+    @staticmethod
+    def _atomic_move(source: str | Path, destination: str | Path) -> None:
+        # Windows ``rename`` is an atomic same-volume rename which fails when
+        # the destination exists.  The portable hard-link fallback gives file
+        # moves the same no-replace property on POSIX; a crash between link and
+        # unlink leaves two identical names for rollback reconciliation.
+        if os.name == "nt":
+            os.rename(source, destination)
+            return
+        os.link(source, destination, follow_symlinks=False)
+        os.unlink(source)
+
+    @staticmethod
+    def _remove_file(path: str | Path) -> None:
+        os.unlink(path)
+
+    @staticmethod
+    def _now_iso() -> str:
+        return datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def _write_manifest(self, path: Path, manifest: dict[str, Any]) -> None:
+        manifest["updated_at"] = self._now_iso()
+        items = list(manifest.get("items", []))
+        moved = [row for row in items if row.get("status") == "source_removed"]
+        manifest["moved_files"] = len(moved)
+        manifest["moved_bytes"] = sum(int(row.get("size_bytes", 0)) for row in moved)
+        manifest["moved_gb"] = round(int(manifest["moved_bytes"]) / 1024**3, 3)
+        manifest["staged_files"] = sum(
+            1
+            for row in items
+            if row.get("status") in {"staged", "verified", "source_removed", "failed"}
+            and (_path_lexists(str(row.get("quarantine", ""))) or _path_lexists(str(row.get("partial", ""))))
+        )
+        self._manifest_security.write_signed(path, manifest)
+
+    def _transition_item(
+        self,
+        manifest_path: Path,
+        manifest: dict[str, Any],
+        row: dict[str, Any],
+        status: str,
+    ) -> None:
+        row["status"] = status
+        row.setdefault("transitions", []).append({"status": status, "at": self._now_iso()})
+        self._write_manifest(manifest_path, manifest)
+
+    def _transition_rollback(
+        self,
+        manifest_path: Path,
+        manifest: dict[str, Any],
+        row: dict[str, Any],
+        status: str,
+    ) -> None:
+        row["rollback_status"] = status
+        row.setdefault("rollback_transitions", []).append(
+            {"status": status, "at": self._now_iso()}
+        )
+        self._write_manifest(manifest_path, manifest)
+
+    @staticmethod
+    def _verify_content(path: str | Path, size_bytes: int, sha256: str) -> None:
+        candidate = os.fspath(path)
+        if not _path_lexists(candidate) or _is_reparse(candidate):
+            raise FileNotFoundError("待校验文件不存在或已变为重解析点。")
+        identity = _identity_record(candidate, "")
+        if identity["type"] != "file" or int(identity["size_bytes"]) != int(size_bytes):
+            raise OSError("待校验文件的类型或大小不匹配。")
+        if _sha256_file(candidate) != sha256:
+            raise OSError("待校验文件的 SHA-256 不匹配。")
+
+    def _collect_manifest_intents(
+        self,
+        plan: dict[str, Any],
+        execution_root: Path,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
+        source_roots: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        failures: list[dict[str, str]] = []
+        seen_sources: set[str] = set()
+        for item in plan["items"]:
+            source_root = os.path.abspath(str(item["path"]))
+            source_roots.append(
+                {
+                    "path": source_root,
+                    "identity_sha256": str(item["source_snapshot"]["identity_sha256"]),
+                }
+            )
+            if not _execution_policy_authorized(item) or not _safety_receipt_valid(item):
+                failures.append({"path": source_root, "message": "本地策略授权或安全签条无效。"})
+                continue
+            if not self._source_is_safe(source_root):
+                failures.append({"path": source_root, "message": "路径安全校验失败。"})
+                continue
+            if _is_under(str(execution_root), source_root) or _is_under(
+                source_root, str(execution_root)
+            ):
+                failures.append({"path": source_root, "message": "隔离区与源目录发生包含关系。"})
+                continue
+
+            drive_label = os.path.splitdrive(source_root)[0].rstrip(":") or "ROOT"
+            minimum_days = int(item["source_snapshot"]["minimum_age_days"])
+            cutoff_ns = int(
+                (time.time() - minimum_days * 24 * 60 * 60) * 1_000_000_000
+            )
+            for current, dirs, files in os.walk(source_root, topdown=True, followlinks=False):
+                safe_dirs: list[str] = []
+                for dirname in sorted(dirs, key=lambda value: (value.casefold(), value)):
+                    child = os.path.join(current, dirname)
+                    if _is_reparse(child):
+                        failures.append({"path": child, "message": "目录树中出现重解析点，已跳过。"})
+                    else:
+                        safe_dirs.append(dirname)
+                dirs[:] = safe_dirs
+                for filename in sorted(files, key=lambda value: (value.casefold(), value)):
+                    original = os.path.abspath(os.path.join(current, filename))
+                    normalized_original = _norm(original)
+                    if normalized_original in seen_sources:
+                        failures.append({"path": original, "message": "文件被重复选择，已跳过。"})
+                        continue
+                    seen_sources.add(normalized_original)
+                    try:
+                        if (
+                            not _path_chain_is_safe(original, source_root)
+                            or _is_reparse(original)
+                        ):
+                            raise OSError("文件路径越界或已变为重解析点。")
+                        sensitive_reason = _sensitive_file_reason(original, source_root)
+                        if sensitive_reason:
+                            failures.append({"path": original, "message": sensitive_reason})
+                            continue
+                        relative = os.path.relpath(original, source_root).replace("\\", "/")
+                        identity = _identity_record(original, relative)
+                        if identity["type"] != "file":
+                            raise OSError("目标不是普通文件。")
+                        if int(identity["mtime_ns"]) >= cutoff_ns:
+                            failures.append(
+                                {
+                                    "path": original,
+                                    "message": "文件在安全复核后出现近期变化，已跳过。",
+                                }
+                            )
+                            continue
+                        digest = _sha256_file(original, identity)
+                        _file_drive, file_tail = os.path.splitdrive(original)
+                        relative_on_volume = file_tail.lstrip("\\/")
+                        destination = execution_root / drive_label / relative_on_volume
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        if _path_lexists(destination) or _path_lexists(str(destination) + ".partial"):
+                            raise FileExistsError("隔离目标已存在，拒绝覆盖。")
+                        transfer_mode = (
+                            "same-volume-atomic"
+                            if self._same_volume(original, destination.parent)
+                            else "cross-volume-copy"
+                        )
+                        rows.append(
+                            {
+                                "item_id": f"file-{len(rows) + 1:06d}",
+                                "source_root": source_root,
+                                "source": original,
+                                "relative_path": relative,
+                                "quarantine": str(destination),
+                                "partial": str(destination) + ".partial",
+                                "size_bytes": int(identity["size_bytes"]),
+                                "sha256": digest,
+                                "source_identity": identity,
+                                "transfer_mode": transfer_mode,
+                                "status": "intent",
+                                "transitions": [{"status": "intent", "at": self._now_iso()}],
+                                "rollback_status": "not_started",
+                                "rollback_transitions": [],
+                            }
+                        )
+                    except OSError as exc:
+                        failures.append({"path": original, "message": str(exc)})
+        return source_roots, rows, failures
+
+    def _execute_manifest_item(
+        self,
+        manifest_path: Path,
+        manifest: dict[str, Any],
+        row: dict[str, Any],
+    ) -> None:
+        source = str(row["source"])
+        destination = str(row["quarantine"])
+        partial = str(row["partial"])
+        expected_identity = dict(row["source_identity"])
+        if not _path_chain_is_safe(source, str(row["source_root"])):
+            raise OSError("源文件路径链已发生变化。")
+        if not _path_chain_is_safe(destination, str(manifest["execution_root"])):
+            raise OSError("隔离目标路径链已发生变化。")
+        if _sha256_file(source, expected_identity) != str(row["sha256"]):
+            raise OSError("源文件内容自写前校验后已发生变化。")
+        if row["transfer_mode"] == "same-volume-atomic":
+            self._atomic_move(source, destination)
+            self._transition_item(manifest_path, manifest, row, "staged")
+        else:
+            self._copy_file(source, partial)
+            self._transition_item(manifest_path, manifest, row, "staged")
+            self._verify_content(partial, int(row["size_bytes"]), str(row["sha256"]))
+            if _sha256_file(source, expected_identity) != str(row["sha256"]):
+                raise OSError("跨盘复制期间源文件发生变化。")
+            self._atomic_move(partial, destination)
+        self._verify_content(destination, int(row["size_bytes"]), str(row["sha256"]))
+        self._transition_item(manifest_path, manifest, row, "verified")
+        if row["transfer_mode"] == "cross-volume-copy":
+            self._remove_file(source)
+        if _path_lexists(source):
+            raise OSError("源文件未被安全移除。")
+        self._transition_item(manifest_path, manifest, row, "source_removed")
+
+    def _execute_locked(self, preview_id: str, confirmation_phrase: str) -> dict[str, Any]:
         if not bool(self.cleanup_settings.get("execution_enabled", False)):
             raise PermissionError("清理执行功能已在设置中关闭。")
-        plan = self._get_valid_plan(preview_id)
-        if plan["blockers"]:
-            raise ValueError("Preview 含阻塞项，不能执行。")
-        if confirmation_phrase != plan["confirmation_phrase"]:
-            raise ValueError("确认文字不匹配。")
-        if not plan["items"]:
-            raise ValueError("没有可执行项目。")
+        plan = self._consume_plan(preview_id, confirmation_phrase)
 
         for item in plan["items"]:
+            if not _execution_policy_authorized(item):
+                raise ValueError("Preview 的本地策略授权字段缺失或已被篡改，拒绝执行。")
+            if not _safety_receipt_valid(item):
+                raise ValueError("Preview 的安全签条缺失或已被篡改，拒绝执行。")
             ok, current_snapshot, reason = self._inspect_execution_source(str(item.get("path", "")))
             if not ok:
                 raise ValueError(f"执行前目录复核失败：{reason}，请重新扫描并生成 Preview。")
@@ -924,111 +1729,365 @@ class PlanStore:
         execution_id = "exec-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
         execution_root = quarantine_root.resolve() / execution_id
         execution_root.mkdir(parents=True, exist_ok=False)
-
-        estimated = int(plan["estimated_bytes"])
+        source_roots, manifest_rows, failures = self._collect_manifest_intents(
+            plan, execution_root
+        )
+        # Hashing and intent enumeration can take time.  Bind the completed
+        # intent set to the original Preview once more before the WAL becomes
+        # executable; per-file identity checks close the remaining window.
+        for item in plan["items"]:
+            ok, current_snapshot, reason = self._inspect_execution_source(
+                str(item.get("path", ""))
+            )
+            if not ok:
+                raise ValueError(f"写前目录复核失败：{reason}，未移动任何文件。")
+            if current_snapshot != dict(item.get("source_snapshot", {})):
+                raise ValueError("目录在写前清单准备期间发生变化，未移动任何文件。")
+        cross_volume_bytes = sum(
+            int(row["size_bytes"])
+            for row in manifest_rows
+            if row["transfer_mode"] == "cross-volume-copy"
+        )
         free = shutil.disk_usage(execution_root).free
-        if estimated > 0 and free < int(estimated * 1.1):
+        if cross_volume_bytes > 0 and free < int(cross_volume_bytes * 1.1):
             raise OSError("隔离区所在磁盘空间不足，拒绝执行。")
 
-        manifest_rows: list[dict[str, Any]] = []
-        failures: list[dict[str, str]] = []
-        moved_bytes = 0
-        for item in plan["items"]:
-            source_root = os.path.abspath(str(item["path"]))
-            if str(item.get("risk")) != "Low" or str(item.get("action")) != "quarantine_contents":
-                failures.append({"path": source_root, "message": "风险或动作不在执行白名单。"})
-                continue
-            if not self._source_is_safe(source_root):
-                failures.append({"path": source_root, "message": "路径安全校验失败。"})
-                continue
-            if _is_under(str(execution_root), source_root) or _is_under(source_root, str(execution_root)):
-                failures.append({"path": source_root, "message": "隔离区与源目录发生包含关系。"})
-                continue
-
-            drive_label = os.path.splitdrive(source_root)[0].rstrip(":") or "ROOT"
-            for current, dirs, files in os.walk(source_root, topdown=True, followlinks=False):
-                dirs[:] = [name for name in dirs if not _is_reparse(os.path.join(current, name))]
-                for filename in files:
-                    original = os.path.join(current, filename)
-                    try:
-                        if _is_reparse(original):
-                            continue
-                        file_stat = os.stat(original, follow_symlinks=False)
-                        minimum_days = int(item["source_snapshot"]["minimum_age_days"])
-                        cutoff = time.time() - minimum_days * 24 * 60 * 60
-                        if float(file_stat.st_mtime) >= cutoff:
-                            failures.append({"path": original, "message": "文件在安全复核后出现近期变化，已跳过。"})
-                            continue
-                        size = int(file_stat.st_size)
-                        _file_drive, file_tail = os.path.splitdrive(os.path.abspath(original))
-                        relative_on_volume = file_tail.lstrip("\\/")
-                        destination = execution_root / drive_label / relative_on_volume
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        if destination.exists():
-                            destination = destination.with_name(destination.name + "." + secrets.token_hex(4))
-                        shutil.move(original, destination)
-                        moved_bytes += size
-                        manifest_rows.append(
-                            {
-                                "source": original,
-                                "quarantine": str(destination),
-                                "size_bytes": size,
-                                "status": "moved",
-                            }
-                        )
-                    except OSError as exc:
-                        failures.append({"path": original, "message": str(exc)})
-
-        manifest = {
-            "schema_version": 1,
+        manifest_path = self._manifest_path(execution_id)
+        manifest: dict[str, Any] = {
+            "schema_version": 2,
+            "manifest_kind": "quarantine-execution",
             "execution_id": execution_id,
             "preview_id": preview_id,
-            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "report_id": str(plan.get("report_id", "")),
+            "created_at": self._now_iso(),
             "mode": "quarantine",
-            "moved_files": len(manifest_rows),
-            "moved_bytes": moved_bytes,
-            "moved_gb": round(moved_bytes / 1024**3, 3),
+            "state": "prepared",
+            "execution_root": str(execution_root),
+            "source_roots": source_roots,
             "failures": failures,
             "items": manifest_rows,
         }
-        manifest_path = self.data_root / "manifests" / f"{execution_id}.json"
-        _atomic_json(manifest_path, manifest)
-        manifest["manifest_path"] = str(manifest_path.resolve())
-        return manifest
+        # The prepared and running records are both durable before the first
+        # source file is moved.
+        self._write_manifest(manifest_path, manifest)
+        manifest["state"] = "running"
+        self._write_manifest(manifest_path, manifest)
+        try:
+            for row in manifest_rows:
+                try:
+                    self._execute_manifest_item(manifest_path, manifest, row)
+                except OSError as exc:
+                    row["status"] = "failed"
+                    row["error"] = str(exc)
+                    row.setdefault("transitions", []).append(
+                        {"status": "failed", "at": self._now_iso()}
+                    )
+                    manifest["failures"].append({"path": str(row["source"]), "message": str(exc)})
+                    self._write_manifest(manifest_path, manifest)
+            manifest["state"] = "partial" if manifest["failures"] else "succeeded"
+            manifest["completed_at"] = self._now_iso()
+            self._write_manifest(manifest_path, manifest)
+        except BaseException:
+            manifest["state"] = "partial"
+            manifest["interrupted_at"] = self._now_iso()
+            try:
+                self._write_manifest(manifest_path, manifest)
+            except Exception:
+                pass
+            raise
+        result = copy.deepcopy(manifest)
+        result["manifest_path"] = str(manifest_path.resolve())
+        return result
 
     def rollback(self, execution_id: str) -> dict[str, Any]:
+        if not self._file_operation_lock.acquire(blocking=False):
+            raise RuntimeError("已有隔离或恢复任务正在执行，请等待完成后重试。")
+        try:
+            return self._rollback_locked(execution_id)
+        finally:
+            self._file_operation_lock.release()
+
+    def _rollback_locked(self, execution_id: str) -> dict[str, Any]:
         if not execution_id.startswith("exec-") or any(token in execution_id for token in ("/", "\\", "..")):
             raise ValueError("执行编号格式无效。")
-        manifest_path = self.data_root / "manifests" / f"{execution_id}.json"
+        manifest_path = self._manifest_path(execution_id)
         if not manifest_path.is_file():
             raise FileNotFoundError("找不到回滚清单。")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = self._manifest_security.read(manifest_path, require_signed=True)
+        if (
+            manifest.get("schema_version") != 2
+            or manifest.get("manifest_kind") != "quarantine-execution"
+            or manifest.get("execution_id") != execution_id
+            or manifest.get("mode") != "quarantine"
+            or not isinstance(manifest.get("items"), list)
+            or not isinstance(manifest.get("source_roots"), list)
+        ):
+            raise ManifestIntegrityError("清单结构或执行编号无效，拒绝恢复。")
         quarantine_root = self._quarantine_root()
         expected_execution_root = quarantine_root.resolve() / execution_id
+        if str(manifest.get("execution_root", "")) != str(expected_execution_root):
+            raise ManifestIntegrityError("清单中的隔离根目录与当前执行编号不匹配。")
+        allowed_roots = {
+            _norm(str(row.get("path", "")))
+            for row in manifest["source_roots"]
+            if isinstance(row, dict) and str(row.get("path", ""))
+        }
+        if not allowed_roots:
+            raise ManifestIntegrityError("清单没有有效的来源根目录。")
+
         restored: list[dict[str, Any]] = []
+        reconciled: list[dict[str, Any]] = []
         failures: list[dict[str, str]] = []
-        for row in reversed(list(manifest.get("items", []))):
-            source = Path(str(row["source"]))
-            quarantined = Path(str(row["quarantine"]))
+        actions: list[dict[str, Any]] = []
+        for row in reversed(list(manifest["items"])):
             try:
-                if not _is_under(str(quarantined.resolve()), str(expected_execution_root)):
+                if not isinstance(row, dict):
+                    raise ManifestIntegrityError("清单项目格式无效。")
+                source = Path(str(row["source"]))
+                source_root = _norm(str(row["source_root"]))
+                quarantined = Path(str(row["quarantine"]))
+                partial = Path(str(row["partial"]))
+                rollback_partial = Path(
+                    str(row.get("rollback_partial") or (str(source) + ".panshi-restore.partial"))
+                )
+                row["rollback_partial"] = str(rollback_partial)
+                digest = str(row["sha256"])
+                if source_root not in allowed_roots or not _is_under(str(source), source_root):
+                    raise PermissionError("原始路径超出签名来源目录，拒绝回滚。")
+                if not _is_under(str(quarantined), str(expected_execution_root)):
                     raise PermissionError("隔离文件路径超出本次执行目录，拒绝回滚。")
-                if source.exists():
-                    raise FileExistsError("原位置已经存在同名文件，拒绝覆盖。")
-                if not quarantined.is_file():
-                    raise FileNotFoundError("隔离文件不存在。")
-                source.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(quarantined), str(source))
-                restored.append({"source": str(source), "size_bytes": int(row.get("size_bytes", 0))})
-            except OSError as exc:
-                failures.append({"path": str(source), "message": str(exc)})
+                if not _is_under(str(partial), str(expected_execution_root)):
+                    raise PermissionError("隔离暂存路径超出本次执行目录，拒绝回滚。")
+                if rollback_partial != Path(str(source) + ".panshi-restore.partial"):
+                    raise PermissionError("恢复暂存路径与原位置不匹配。")
+                if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
+                    raise ManifestIntegrityError("清单内容摘要格式无效。")
+
+                path_specs = (
+                    ("source", source, Path(str(row["source_root"]))),
+                    ("quarantine", quarantined, expected_execution_root),
+                    ("partial", partial, expected_execution_root),
+                    ("rollback_partial", rollback_partial, Path(str(row["source_root"]))),
+                )
+                present: dict[str, Path] = {}
+                for name, path, boundary in path_specs:
+                    if not _path_chain_is_safe(path, boundary):
+                        raise PermissionError(f"{name} 路径链出现重解析点或超出边界。")
+                    if not _path_lexists(path):
+                        continue
+                    self._verify_content(path, int(row["size_bytes"]), digest)
+                    present[name] = path
+
+                if "source" in present:
+                    actions.append(
+                        {
+                            "kind": "reconcile_source",
+                            "row": row,
+                            "source": source,
+                            "source_root": Path(str(row["source_root"])),
+                            "restore_from": None,
+                            "cleanup": [
+                                present[name]
+                                for name in ("quarantine", "partial", "rollback_partial")
+                                if name in present
+                            ],
+                        }
+                    )
+                    continue
+
+                restore_name = next(
+                    (
+                        name
+                        for name in ("rollback_partial", "quarantine", "partial")
+                        if name in present
+                    ),
+                    None,
+                )
+                if restore_name is None:
+                    if row.get("status") == "intent":
+                        row["rollback_status"] = "not_needed"
+                        row.setdefault("rollback_transitions", []).append(
+                            {"status": "not_needed", "at": self._now_iso()}
+                        )
+                        continue
+                    raise FileNotFoundError("原位置、隔离文件和暂存文件均不存在。")
+                restore_from = present[restore_name]
+                actions.append(
+                    {
+                        "kind": "restore",
+                        "row": row,
+                        "source": source,
+                        "source_root": Path(str(row["source_root"])),
+                        "restore_from": restore_from,
+                        "cleanup": [
+                            path
+                            for name, path in present.items()
+                            if name != restore_name and name != "source"
+                        ],
+                    }
+                )
+            except (KeyError, TypeError, ValueError, OSError, ManifestIntegrityError) as exc:
+                row_path = str(row.get("source", "")) if isinstance(row, dict) else ""
+                if isinstance(row, dict):
+                    row["rollback_status"] = "failed"
+                    row["rollback_error"] = str(exc)
+                    row.setdefault("rollback_transitions", []).append(
+                        {"status": "failed", "at": self._now_iso()}
+                    )
+                failures.append({"path": row_path, "message": str(exc)})
+
+        manifest["state"] = "rollback_running"
+        manifest.setdefault("rollback_started_at", self._now_iso())
+        manifest["rollback_last_attempt_at"] = self._now_iso()
+        manifest["rollback_failures"] = failures
+        for action in actions:
+            row = action["row"]
+            row["rollback_status"] = "intent"
+            row.setdefault("rollback_transitions", []).append(
+                {"status": "intent", "at": self._now_iso()}
+            )
+        self._write_manifest(manifest_path, manifest)
+        try:
+            for action in actions:
+                row = action["row"]
+                source = Path(action["source"])
+                source_root = Path(action["source_root"])
+                restore_from = action["restore_from"]
+                cleanup_paths = list(action["cleanup"])
+                try:
+                    if not source_root.is_dir() or _is_reparse(str(source_root)):
+                        raise PermissionError("签名来源根目录不存在或已变为重解析点。")
+                    relative_parent = source.parent.relative_to(source_root)
+                    current = source_root
+                    for part in relative_parent.parts:
+                        current = current / part
+                        if _path_lexists(current) and (
+                            not current.is_dir() or _is_reparse(str(current))
+                        ):
+                            raise PermissionError("恢复路径中出现重解析点或非目录。")
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    if not _path_chain_is_safe(source.parent, source_root):
+                        raise PermissionError("恢复路径创建后未通过边界复核。")
+
+                    if action["kind"] == "restore":
+                        if _path_lexists(source):
+                            raise FileExistsError("原位置竞态出现同名文件，拒绝覆盖。")
+                        if restore_from is None or not _path_lexists(restore_from):
+                            raise FileNotFoundError("待恢复副本在执行前消失。")
+                        self._verify_content(
+                            restore_from,
+                            int(row["size_bytes"]),
+                            str(row["sha256"]),
+                        )
+                        rollback_copy = not self._same_volume(restore_from, source.parent)
+                        if not rollback_copy:
+                            self._atomic_move(restore_from, source)
+                        else:
+                            rollback_partial = Path(str(source) + ".panshi-restore.partial")
+                            row["rollback_partial"] = str(rollback_partial)
+                            if rollback_partial != restore_from:
+                                self._copy_file(restore_from, rollback_partial)
+                            self._verify_content(
+                                rollback_partial,
+                                int(row["size_bytes"]),
+                                str(row["sha256"]),
+                            )
+                            self._verify_content(
+                                restore_from,
+                                int(row["size_bytes"]),
+                                str(row["sha256"]),
+                            )
+                            self._atomic_move(rollback_partial, source)
+                        self._transition_rollback(manifest_path, manifest, row, "staged")
+                    elif not _path_lexists(source):
+                        raise FileNotFoundError("已对账的原位置在执行前消失。")
+
+                    self._verify_content(
+                        source,
+                        int(row["size_bytes"]),
+                        str(row["sha256"]),
+                    )
+                    self._transition_rollback(
+                        manifest_path, manifest, row, "verified"
+                    )
+
+                    # Only remove a signed duplicate after both it and the
+                    # restored source have just passed the same digest check.
+                    for duplicate in cleanup_paths:
+                        if not _path_lexists(duplicate):
+                            continue
+                        self._verify_content(
+                            source,
+                            int(row["size_bytes"]),
+                            str(row["sha256"]),
+                        )
+                        self._verify_content(
+                            duplicate,
+                            int(row["size_bytes"]),
+                            str(row["sha256"]),
+                        )
+                        self._remove_file(duplicate)
+                        if _path_lexists(duplicate):
+                            raise OSError("已验证副本未被安全移除。")
+
+                    # Cross-volume restore leaves ``restore_from`` in place;
+                    # remove it only after the new source has been verified.
+                    if restore_from is not None and _path_lexists(restore_from):
+                        self._verify_content(
+                            source,
+                            int(row["size_bytes"]),
+                            str(row["sha256"]),
+                        )
+                        self._verify_content(
+                            restore_from,
+                            int(row["size_bytes"]),
+                            str(row["sha256"]),
+                        )
+                        self._remove_file(restore_from)
+                        if _path_lexists(restore_from):
+                            raise OSError("隔离副本未被安全移除。")
+
+                    self._transition_rollback(
+                        manifest_path, manifest, row, "quarantine_removed"
+                    )
+                    completed = {"source": str(source), "size_bytes": int(row["size_bytes"])}
+                    if action["kind"] == "restore":
+                        restored.append(completed)
+                    else:
+                        reconciled.append(completed)
+                except (OSError, ValueError) as exc:
+                    row["rollback_status"] = "failed"
+                    row["rollback_error"] = str(exc)
+                    row.setdefault("rollback_transitions", []).append(
+                        {"status": "failed", "at": self._now_iso()}
+                    )
+                    failures.append({"path": str(source), "message": str(exc)})
+                    manifest["rollback_failures"] = failures
+                    self._write_manifest(manifest_path, manifest)
+            manifest["state"] = "rolled_back" if not failures else "rollback_partial"
+            manifest["rolled_back_at"] = self._now_iso()
+            manifest["rollback_failures"] = failures
+            self._write_manifest(manifest_path, manifest)
+        except BaseException:
+            manifest["state"] = "rollback_partial"
+            manifest["rollback_interrupted_at"] = self._now_iso()
+            try:
+                self._write_manifest(manifest_path, manifest)
+            except Exception:
+                pass
+            raise
+
         result = {
-            "schema_version": 1,
+            "schema_version": 2,
             "execution_id": execution_id,
-            "rolled_back_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "state": str(manifest["state"]),
+            "rolled_back_at": self._now_iso(),
             "restored_files": len(restored),
             "restored_bytes": sum(int(row["size_bytes"]) for row in restored),
+            "reconciled_files": len(reconciled),
+            "reconciled_bytes": sum(int(row["size_bytes"]) for row in reconciled),
             "failures": failures,
         }
-        _atomic_json(self.data_root / "manifests" / f"{execution_id}.rollback.json", result)
+        rollback_path = self._manifest_root() / f"{execution_id}.rollback.json"
+        self._manifest_security.write_signed(rollback_path, result)
         return result

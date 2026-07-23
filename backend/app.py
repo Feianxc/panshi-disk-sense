@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .ai_client import DeepSeekClient
+from .ai_client import AIModelClient
+from .ai_credentials import AICredentialError, WindowsCredentialStore
+from .ai_providers import AIProviderConfigError, normalize_ai_settings, provider_spec
 from .planner import PlanStore, build_suggestions
 from .scanner import DirStat, scan_storage
 from .semantics import SemanticEngine
@@ -50,6 +53,23 @@ def _volume_name(root: str) -> str:
         return buffer.value.strip()
     except (AttributeError, OSError):
         return ""
+
+
+def process_is_elevated() -> bool:
+    """Return whether Windows granted this process an elevated administrator token.
+
+    File-changing operations are deliberately disabled when elevated.  Panshi
+    does not need administrator rights, and keeping an elevated local web
+    process able to replay writable manifests would unnecessarily widen impact.
+    Detection failures on Windows therefore fail closed.
+    """
+
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return True
 
 
 def semantic_coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -137,12 +157,17 @@ class DiskSenseApplication:
         self.runtime_root = self.config_root / "runtime"
         self.settings = read_json_object(self.config_root / "settings.json")
         self._validate_config_shapes()
+        self.settings["ai"] = self._load_ai_settings()
         self.semantics = SemanticEngine(
             self.config_root / "knowledge_base.json",
             self.config_root / "user_labels.json",
         )
-        self.ai = DeepSeekClient(dict(self.settings.get("ai", {})), self.runtime_root / "ai-cache.json")
-        self.plans = PlanStore(self.runtime_root, dict(self.settings.get("cleanup", {})))
+        self.ai = self._build_ai_client(dict(self.settings.get("ai", {})))
+        self._process_elevated = process_is_elevated()
+        self._cleanup_settings = dict(self.settings.get("cleanup", {}))
+        if self._process_elevated:
+            self._cleanup_settings["execution_enabled"] = False
+        self.plans = PlanStore(self.runtime_root, self._cleanup_settings)
         self.csrf_token = secrets.token_urlsafe(32)
         self._drive_provider = drive_provider or system_drive_entries
         self._lock = threading.RLock()
@@ -152,6 +177,41 @@ class DiskSenseApplication:
         self._latest_records: dict[str, DirStat] = {}
         self._latest_report_path = self.runtime_root / "reports" / "latest.json"
         self._load_latest_report()
+
+    def _load_ai_settings(self) -> dict[str, Any]:
+        defaults = dict(self.settings.get("ai", {}))
+        runtime_path = self.runtime_root / "ai-settings.json"
+        merged = dict(defaults)
+        if runtime_path.is_file():
+            try:
+                runtime = read_json_object(runtime_path)
+                for key in ("provider", "base_url", "model", "timeout_seconds"):
+                    if key in runtime:
+                        merged[key] = runtime[key]
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+                pass
+        try:
+            return normalize_ai_settings(merged)
+        except AIProviderConfigError:
+            return normalize_ai_settings(defaults)
+
+    def _credential_store(self, settings: dict[str, Any]) -> WindowsCredentialStore:
+        spec = provider_spec(str(settings.get("provider", "deepseek")))
+        base_url = str(settings.get("base_url", spec.default_base_url)).rstrip("/")
+        slot = spec.id
+        if not spec.default_base_url or base_url != spec.default_base_url.rstrip("/"):
+            # Preserve legacy provider-only slots only for each built-in default URL.
+            # Custom and overridden endpoints remain isolated by their normalized URL.
+            digest = hashlib.sha256(base_url.encode("utf-8")).hexdigest()[:12]
+            slot = f"{spec.id}-{digest}"
+        return WindowsCredentialStore(self.runtime_root / "credentials" / f"{slot}.bin")
+
+    def _build_ai_client(self, settings: dict[str, Any]) -> AIModelClient:
+        return AIModelClient(
+            settings,
+            self.runtime_root / "ai-cache.json",
+            self._credential_store(settings),
+        )
 
     def _validate_config_shapes(self) -> None:
         required_objects = ("scan", "ai", "cleanup")
@@ -185,7 +245,7 @@ class DiskSenseApplication:
         return [dict(row) for row in rows if isinstance(row, dict) and row.get("id") and row.get("root")]
 
     def public_config(self) -> dict[str, Any]:
-        cleanup = dict(self.settings.get("cleanup", {}))
+        cleanup = dict(self._cleanup_settings)
         return {
             "schema_version": 1,
             "product": {"name": "盘识 Disk Sense", "tagline": "看懂空间，再决定清理。"},
@@ -200,7 +260,12 @@ class DiskSenseApplication:
                 "max_execution_gb": float(cleanup.get("max_execution_gb", 5)),
                 "minimum_execution_age_days": int(cleanup.get("minimum_execution_age_days", 7)),
                 "preview_ttl_minutes": int(cleanup.get("preview_ttl_minutes", 30)),
-                "safety_note": "默认只分析和预览。隔离执行需在本地配置中显式开启，且不等于永久删除。",
+                "elevated_process": self._process_elevated,
+                "safety_note": (
+                    "检测到管理员权限：盘识保持只读，隔离和恢复均已禁用。请以普通权限重新打开。"
+                    if self._process_elevated
+                    else "默认只分析和预览。隔离执行需在本地配置中显式开启，且不等于永久删除。"
+                ),
             },
             "privacy": {
                 "local_first": True,
@@ -349,9 +414,57 @@ class DiskSenseApplication:
         with self._lock:
             return copy.deepcopy(self._latest_report)
 
+    def ai_update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("AI 设置必须是对象。")
+        api_key = payload.get("api_key")
+        if api_key is not None and not isinstance(api_key, str):
+            raise ValueError("API Key 必须是文本。")
+        clear_api_key = payload.get("clear_api_key", False)
+        if not isinstance(clear_api_key, bool):
+            raise ValueError("clear_api_key 必须是布尔值。")
+        if clear_api_key and str(api_key or "").strip():
+            raise ValueError("不能同时保存和移除 API Key。")
+
+        safe_payload = {
+            key: payload[key]
+            for key in ("provider", "base_url", "model", "timeout_seconds")
+            if key in payload
+        }
+        with self._lock:
+            try:
+                updated = normalize_ai_settings(safe_payload, dict(self.ai.settings))
+            except AIProviderConfigError as exc:
+                raise ValueError(str(exc)) from exc
+            store = self._credential_store(updated)
+            try:
+                if clear_api_key:
+                    store.clear()
+                elif str(api_key or "").strip():
+                    store.save(str(api_key))
+            except AICredentialError as exc:
+                raise ValueError(str(exc)) from exc
+
+            runtime_settings = {
+                "schema_version": 1,
+                "provider": updated["provider"],
+                "base_url": updated["base_url"],
+                "model": updated["model"],
+                "timeout_seconds": int(updated["timeout_seconds"]),
+            }
+            atomic_json(self.runtime_root / "ai-settings.json", runtime_settings)
+            self.settings["ai"] = updated
+            self.ai = self._build_ai_client(updated)
+            status = self.ai.public_status()
+        return {
+            "ok": True,
+            "message": "AI 大模型设置已保存。",
+            "ai": status,
+        }
+
     def ai_explain(self, directory_id: str, consent: bool) -> dict[str, Any]:
         if consent is not True:
-            raise PermissionError("使用 DeepSeek 前需要确认去标识化隐私说明。")
+            raise PermissionError("使用 AI 大模型前需要确认最小化发送隐私说明。")
         report = self.latest_report()
         if not report:
             raise ValueError("请先完成一次扫描。")
@@ -361,7 +474,7 @@ class DiskSenseApplication:
         row = rows[directory_id]
         current = dict(row.get("semantic", {}))
         if not bool(current.get("ai_eligible", False)):
-            raise ValueError("该目录已有较可靠的本地解释，无需发送给 DeepSeek。")
+            raise ValueError("该目录已有较可靠的本地解释，无需发送给 AI 大模型。")
         stats = {
             "size_bucket": str(row.get("size_bucket", "unknown")),
             "file_count_bucket": str(row.get("file_count_bucket", "unknown")),
@@ -375,9 +488,14 @@ class DiskSenseApplication:
         result["execution_eligible"] = False
         return {"directory_id": directory_id, "result": result}
 
+    def ai_list_models(self) -> dict[str, Any]:
+        with self._lock:
+            client = self.ai
+        return client.list_models()
+
     def ai_test(self, consent: bool) -> dict[str, Any]:
         if consent is not True:
-            raise PermissionError("测试 DeepSeek 前需要确认去标识化隐私说明。")
+            raise PermissionError("测试 AI 大模型前需要确认最小化发送隐私说明。")
         result = self.ai.explain(
             "legacy_media_cache_blob",
             {
@@ -411,33 +529,14 @@ class DiskSenseApplication:
         )
 
     def cleanup_execute(self, preview_id: str, confirmation_phrase: str) -> dict[str, Any]:
+        if self._process_elevated:
+            raise PermissionError("检测到管理员权限；为避免扩大文件操作范围，盘识已禁用隔离执行。")
         return self.plans.execute(str(preview_id), str(confirmation_phrase))
 
     def cleanup_rollback(self, execution_id: str) -> dict[str, Any]:
+        if self._process_elevated:
+            raise PermissionError("检测到管理员权限；为避免扩大文件操作范围，盘识已禁用恢复操作。")
         return self.plans.rollback(str(execution_id))
 
     def history(self) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        manifest_root = self.runtime_root / "manifests"
-        if not manifest_root.is_dir():
-            return rows
-        for path in sorted(manifest_root.glob("exec-*.json"), reverse=True)[:100]:
-            if path.name.endswith(".rollback.json"):
-                continue
-            try:
-                payload = read_json_object(path)
-            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
-                continue
-            execution_id = str(payload.get("execution_id", ""))
-            rows.append(
-                {
-                    "execution_id": execution_id,
-                    "created_at": payload.get("created_at"),
-                    "mode": payload.get("mode"),
-                    "moved_files": int(payload.get("moved_files", 0)),
-                    "moved_bytes": int(payload.get("moved_bytes", 0)),
-                    "failure_count": len(list(payload.get("failures", []))),
-                    "rolled_back": (manifest_root / f"{execution_id}.rollback.json").is_file(),
-                }
-            )
-        return rows
+        return self.plans.execution_history(limit=100)

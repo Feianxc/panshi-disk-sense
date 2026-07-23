@@ -389,7 +389,7 @@ class SemanticEngine:
             "owner": "未知",
             "description": f"本地规则尚不能可靠判断“{basename}”属于哪个应用或业务。",
             "risk": "High",
-            "advice": "不要删除；可添加用户标签，或在同意隐私说明后用 DeepSeek 辅助判断。",
+            "advice": "不要删除；可添加用户标签，或在同意隐私说明后用 AI 大模型辅助判断。",
             "confidence": 0.2,
             "method": "无可靠证据",
             "evidence": [{"source": "本地分析", "detail": "知识库、用户规则和安装注册表均未命中"}],

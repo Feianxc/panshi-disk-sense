@@ -28,6 +28,7 @@ class PublicReleaseSafetyTests(unittest.TestCase):
         labels = json.loads((PROJECT / "data" / "user_labels.json").read_text(encoding="utf-8"))
         self.assertIs(settings["ai"]["enabled"], False)
         self.assertEqual("", settings["ai"]["credential_file"])
+        self.assertNotIn("api_key", settings["ai"])
         self.assertIs(settings["cleanup"]["execution_enabled"], False)
         self.assertEqual([], labels["rules"])
 

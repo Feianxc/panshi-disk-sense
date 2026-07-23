@@ -208,7 +208,7 @@
         <div class="view-heading">
           <div>
             <h1 id="settingsTitle">设置</h1>
-            <p>本地规则始终可用；智能解释只补充未知目录说明。</p>
+            <p>本地规则始终可用；AI 大模型只补充未知目录说明。</p>
           </div>
         </div>
 
@@ -216,8 +216,8 @@
           <section class="setting-row ai-settings" aria-labelledby="aiSettingsTitle">
             <div class="setting-row-main">
               <div>
-                <h2 id="aiSettingsTitle">智能解释</h2>
-                <p id="aiToggleDescription">关闭时仅用本地规则，不向 DeepSeek 发送信息。</p>
+                <h2 id="aiSettingsTitle">AI 大模型解释</h2>
+                <p id="aiToggleDescription">关闭时仅用本地规则，不向任何模型服务发送信息。</p>
               </div>
               <label class="switch-control">
                 <input id="aiToggle" type="checkbox" role="switch" aria-describedby="aiToggleDescription">
@@ -225,15 +225,57 @@
                 <span id="aiToggleText">关闭</span>
               </label>
             </div>
-            <div class="setting-row-actions">
-              <div class="connection-status" id="aiConnectionStatus">
-                <span class="service-dot" data-state="unknown"></span>
-                <span>正在读取智能解释配置</span>
+            <div class="ai-connection-panel" id="aiConnectionPanel" aria-busy="false">
+              <div class="connection-status" id="aiConnectionStatus" role="status" aria-live="polite" aria-atomic="true">
+                <span class="service-dot" id="aiConnectionDot" data-state="unknown" aria-hidden="true"></span>
+                <span class="connection-status-copy">
+                  <strong id="aiConnectionLabel">正在读取模型配置</strong>
+                  <small id="aiConnectionDetail">本地目录分析不受影响</small>
+                </span>
               </div>
-              <button class="button button-secondary" id="previewAiPayloadButton" type="button">预览发送信息</button>
-              <button class="button button-secondary" id="testAiButton" type="button">测试连接</button>
+              <div class="ai-form-grid">
+                <div class="setting-field">
+                  <label for="aiProviderSelect">模型服务商</label>
+                  <select id="aiProviderSelect" autocomplete="off"></select>
+                </div>
+                <div class="setting-field">
+                  <label id="aiModelFieldLabel" for="aiModelInput">模型 ID</label>
+                  <span class="model-input-row">
+                    <input id="aiModelInput" type="text" list="aiModelSuggestions" maxlength="180" autocomplete="off" spellcheck="false" placeholder="输入或选择模型 ID" aria-describedby="aiModelDiscoveryStatus">
+                    <button class="button button-secondary model-refresh-button" id="refreshAiModelsButton" type="button" aria-controls="aiModelSuggestions aiModelDiscoveryStatus">刷新可用模型</button>
+                  </span>
+                  <datalist id="aiModelSuggestions"></datalist>
+                  <small class="field-status" id="aiModelDiscoveryStatus" role="status" aria-live="polite" aria-atomic="true">可手动填写，也可读取服务商当前可用模型。</small>
+                </div>
+                <div class="setting-field setting-field-wide">
+                  <label for="aiApiKeyInput">API Key</label>
+                  <div class="secret-input-row">
+                    <input id="aiApiKeyInput" type="password" maxlength="8192" autocomplete="new-password" spellcheck="false" placeholder="留空表示不修改已保存密钥">
+                    <button class="secret-visibility" id="toggleAiKeyVisibility" type="button" aria-label="显示 API Key" aria-pressed="false">显示</button>
+                  </div>
+                </div>
+              </div>
+              <div class="ai-form-actions ai-form-actions-primary">
+                <button class="button button-primary" id="saveAndTestAiButton" type="button">保存并测试</button>
+              </div>
+
+              <details class="ai-advanced-disclosure" id="advancedAiConnection">
+                <summary><span>高级连接与隐私</span><span>API 地址和次要操作</span></summary>
+                <div class="ai-advanced-content">
+                  <div class="setting-field">
+                    <label for="aiBaseUrlInput">API 地址</label>
+                    <input id="aiBaseUrlInput" type="url" maxlength="500" autocomplete="url" spellcheck="false" placeholder="https://api.example.com/v1">
+                  </div>
+                  <div class="ai-form-actions">
+                    <button class="button button-quiet" id="previewAiPayloadButton" type="button">预览发送信息</button>
+                    <button class="button button-quiet" id="clearAiKeyButton" type="button" hidden>移除密钥</button>
+                    <span class="action-spacer" aria-hidden="true"></span>
+                    <button class="button button-secondary" id="saveAiSettingsButton" type="button">仅保存设置</button>
+                  </div>
+                </div>
+              </details>
             </div>
-            <p class="privacy-footnote">AI 只提供解释，不能授权清理，也不能提高目录的清理安全等级。</p>
+            <p class="privacy-footnote">API Key 由 Windows 加密保存在本机。AI 只提供解释，不能授权清理。</p>
           </section>
 
           <details class="setting-disclosure">
@@ -249,11 +291,11 @@
           </details>
 
           <details class="setting-disclosure">
-            <summary><span>智能解释会发送什么</span><span>查看详情</span></summary>
+            <summary><span>AI 大模型会发送什么</span><span>查看详情</span></summary>
             <div class="setting-disclosure-content privacy-ledger">
               <div>
                 <strong class="ledger-label">会发送</strong>
-                <p>目录末级名称、大小区间、文件数量区间、扩展名比例和结构标记</p>
+                <p>末级目录名、大小区间、文件数量区间、扩展名比例和结构标记；末级名称仍可能敏感</p>
               </div>
               <div>
                 <strong class="ledger-label no-send">不会发送</strong>
@@ -266,7 +308,7 @@
     </main>
 
     <button class="inspector-scrim" type="button" aria-label="关闭目录详情" tabindex="-1" hidden></button>
-    <aside class="inspector" id="inspector" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="inspectorTitle">
+    <aside class="inspector" id="inspector" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="inspectorTitle" tabindex="-1">
       <div class="inspector-header">
         <div>
           <span>目录详情</span>

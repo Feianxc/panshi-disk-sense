@@ -46,6 +46,7 @@ $resultPath = Join-Path $evidenceRoot 'smoke-result.json'
 $previousDataHome = $env:DISK_SENSE_HOME
 $env:DISK_SENSE_HOME = $dataRoot
 $ownedProcess = $null
+$failure = $null
 
 function Test-LocalPortOpen {
     param([Parameter(Mandatory = $true)][int]$TargetPort)
@@ -125,6 +126,7 @@ $result = [ordered]@{
     data_root = $dataRoot
     health_ok = $false
     config_ok = $false
+    cleanup_read_only = $false
     index_ok = $false
     css_ok = $false
     javascript_ok = $false
@@ -175,8 +177,25 @@ try {
         throw '公开配置缺少 CSRF Token。'
     }
     $result.config_ok = $true
+    $cleanupProperty = $config.PSObject.Properties['cleanup']
+    if ($null -eq $cleanupProperty) {
+        throw '公开配置缺少 cleanup 设置。'
+    }
+    $executionProperty = $cleanupProperty.Value.PSObject.Properties['execution_enabled']
+    if ($null -eq $executionProperty -or $executionProperty.Value -isnot [bool] -or $executionProperty.Value -ne $false) {
+        throw '发布包必须保持真实文件变更关闭。'
+    }
+    $result.cleanup_read_only = $true
     $configJson = $config | ConvertTo-Json -Depth 20 -Compress
-    $forbidden = @('"credential_file":', 'deepseek.txt', 'sk-', 'api_key')
+    $forbidden = @(
+        '"credential_file":',
+        '"api_key":',
+        '"api-key":',
+        '"x-api-key":',
+        '"authorization":',
+        'deepseek.txt',
+        'sk-'
+    )
     $leaks = @($forbidden | Where-Object { $configJson.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
     if ($leaks.Count -gt 0) {
         throw ('公开配置出现敏感字段或值：{0}' -f ($leaks -join ', '))
@@ -199,12 +218,6 @@ try {
 }
 catch {
     $failure = $_
-    if ($null -ne $ownedProcess -and $ownedProcess.HasExited) {
-        $ownedProcess.WaitForExit()
-    }
-    Write-CapturedProcessLog -Label 'EXE 标准输出' -Path $stdoutPath
-    Write-CapturedProcessLog -Label 'EXE 错误输出' -Path $stderrPath
-    throw $failure
 }
 finally {
     if ($null -ne $ownedProcess) {
@@ -238,7 +251,13 @@ finally {
     [System.IO.File]::WriteAllText($resultPath, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 }
 
-if (-not ($result.passed -and $result.process_stopped -and $result.port_closed)) {
+if ($null -ne $failure) {
+    Write-CapturedProcessLog -Label 'EXE 标准输出' -Path $stdoutPath
+    Write-CapturedProcessLog -Label 'EXE 错误输出' -Path $stderrPath
+    throw $failure
+}
+
+if (-not ($result.passed -and $result.cleanup_read_only -and $result.process_stopped -and $result.port_closed)) {
     throw ('EXE 冒烟测试失败，证据：{0}' -f $resultPath)
 }
 
