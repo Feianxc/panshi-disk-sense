@@ -82,6 +82,21 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn("可继续手动填写模型 ID", self.js)
         self.assertIn('provider?.model_field_label || "模型 ID"', self.js)
 
+    def test_model_picker_shows_all_choices_without_native_datalist_filtering(self) -> None:
+        self.assertNotIn("<datalist", self.html)
+        self.assertNotIn('list="aiModelSuggestions"', self.html)
+        self.assertIn('id="aiModelInput" type="text" role="combobox"', self.html)
+        self.assertIn('id="aiModelPickerButton"', self.html)
+        self.assertIn('id="aiModelOptions" role="listbox"', self.html)
+        self.assertIn("function availableModelOptions(provider)", self.js)
+        self.assertIn("...normalizedModelList(provider?.models)", self.js)
+        self.assertIn("...normalizedModelList(discovered)", self.js)
+        self.assertIn('option.setAttribute("role", "option")', self.js)
+        self.assertIn("input.value = String(model)", self.js)
+        self.assertIn("else openModelPicker(true)", self.js)
+        self.assertIn(".model-options", self.css)
+        self.assertIn(".model-option[aria-selected=\"true\"]", self.css)
+
     def test_ai_settings_use_progressive_disclosure(self) -> None:
         advanced = self.html.split('id="advancedAiConnection"', 1)[1].split("</details>", 1)[0]
         self.assertIn("高级连接与隐私", advanced)

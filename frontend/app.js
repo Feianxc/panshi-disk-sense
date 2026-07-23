@@ -44,6 +44,7 @@
       updatedAt: null,
       error: "",
     },
+    aiModelOptions: [],
     demo: DEMO_MODE,
   };
 
@@ -1454,22 +1455,119 @@
     return normalizedModelList(candidate);
   }
 
-  function renderModelSuggestions(provider, preserveValue = true) {
-    const input = $("#aiModelInput");
-    const datalist = $("#aiModelSuggestions");
-    const current = preserveValue ? input.value : "";
+  function availableModelOptions(provider) {
     const draftSlot = aiCredentialSlotSignature($("#aiProviderSelect").value, $("#aiBaseUrlInput").value);
     const discovered = state.aiModelDiscovery.slot === draftSlot ? state.aiModelDiscovery.models : [];
-    const models = [...new Set([
+    return [...new Set([
       ...normalizedModelList(provider?.models),
       ...normalizedModelList(discovered),
     ])];
-    datalist.replaceChildren();
-    for (const model of models) {
-      const option = element("option");
-      option.value = String(model);
-      datalist.append(option);
+  }
+
+  function modelPickerIsOpen() {
+    return !$("#aiModelOptions").hidden;
+  }
+
+  function setModelPickerExpanded(expanded) {
+    const input = $("#aiModelInput");
+    const toggle = $("#aiModelPickerButton");
+    const listbox = $("#aiModelOptions");
+    const open = Boolean(expanded && state.aiModelOptions.length);
+    listbox.hidden = !open;
+    input.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "收起可用模型" : "显示全部可用模型");
+  }
+
+  function closeModelPicker(restoreFocus = false) {
+    setModelPickerExpanded(false);
+    if (restoreFocus) $("#aiModelInput").focus();
+  }
+
+  function modelOptionButtons() {
+    return $$(".model-option", $("#aiModelOptions"));
+  }
+
+  function focusModelOption(index) {
+    const options = modelOptionButtons();
+    if (!options.length) return;
+    const bounded = (index + options.length) % options.length;
+    options[bounded].focus();
+  }
+
+  function openModelPicker(focusOption = false) {
+    if (!state.aiModelOptions.length) return;
+    setModelPickerExpanded(true);
+    if (!focusOption) return;
+    const options = modelOptionButtons();
+    const selectedIndex = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+    focusModelOption(selectedIndex >= 0 ? selectedIndex : 0);
+  }
+
+  function selectModelOption(model) {
+    const input = $("#aiModelInput");
+    input.value = String(model);
+    markAiDraftChanged();
+    closeModelPicker(true);
+  }
+
+  function handleModelOptionKeydown(event) {
+    const options = modelOptionButtons();
+    const index = options.indexOf(event.currentTarget);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusModelOption(index + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusModelOption(index - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusModelOption(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusModelOption(options.length - 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeModelPicker(true);
     }
+  }
+
+  function handleModelInputKeydown(event) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      openModelPicker(true);
+    } else if (event.key === "Escape" && modelPickerIsOpen()) {
+      event.preventDefault();
+      closeModelPicker();
+    }
+  }
+
+  function renderModelSuggestions(provider, preserveValue = true) {
+    const input = $("#aiModelInput");
+    const listbox = $("#aiModelOptions");
+    const toggle = $("#aiModelPickerButton");
+    const current = preserveValue ? input.value : "";
+    const models = availableModelOptions(provider);
+    state.aiModelOptions = models;
+    listbox.replaceChildren();
+    for (const [index, model] of models.entries()) {
+      const option = element("button", "model-option");
+      option.type = "button";
+      option.id = `ai-model-option-${index}`;
+      option.dataset.model = String(model);
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(model === current));
+      option.append(
+        element("span", "model-option-name", model),
+        element("span", "model-option-check", model === current ? "✓" : ""),
+      );
+      option.lastElementChild.setAttribute("aria-hidden", "true");
+      option.addEventListener("click", () => selectModelOption(model));
+      option.addEventListener("keydown", handleModelOptionKeydown);
+      listbox.append(option);
+    }
+    toggle.disabled = models.length === 0;
+    if (!models.length) closeModelPicker();
     input.placeholder = provider?.model_placeholder || "输入或选择模型 ID";
     $("#aiModelFieldLabel").textContent = provider?.model_field_label || "模型 ID";
     if (preserveValue) input.value = current;
@@ -1608,6 +1706,7 @@
 
   function applyProviderDefaults() {
     const provider = aiProvider($("#aiProviderSelect").value);
+    closeModelPicker();
     $("#aiBaseUrlInput").value = provider?.default_base_url || "";
     $("#aiModelInput").value = provider?.default_model || "";
     $("#aiApiKeyInput").value = "";
@@ -2239,6 +2338,7 @@
     document.addEventListener("click", (event) => {
       const target = event.target.closest("[data-view-target]");
       if (target) setView(target.dataset.viewTarget, true);
+      if (!$("#aiModelCombobox").contains(event.target)) closeModelPicker();
     });
 
     $("#scanButton").addEventListener("click", startScan);
@@ -2283,6 +2383,16 @@
     });
     $("#aiProviderSelect").addEventListener("change", applyProviderDefaults);
     $("#aiModelInput").addEventListener("input", markAiDraftChanged);
+    $("#aiModelInput").addEventListener("keydown", handleModelInputKeydown);
+    $("#aiModelPickerButton").addEventListener("click", () => {
+      if (modelPickerIsOpen()) closeModelPicker(true);
+      else openModelPicker(true);
+    });
+    $("#aiModelCombobox").addEventListener("focusout", () => {
+      window.setTimeout(() => {
+        if (!$("#aiModelCombobox").contains(document.activeElement)) closeModelPicker();
+      }, 0);
+    });
     $("#aiBaseUrlInput").addEventListener("input", markAiDraftChanged);
     $("#aiApiKeyInput").addEventListener("input", markAiDraftChanged);
     $("#refreshAiModelsButton").addEventListener("click", refreshAiModels);
@@ -2300,6 +2410,11 @@
       showDialog({ kicker: "图表说明", title: "空间分布表示什么", content });
     }));
     document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && modelPickerIsOpen()) {
+        event.preventDefault();
+        closeModelPicker(true);
+        return;
+      }
       if (event.key === "Escape" && !$("#appDialog")?.open) closeInspectorDrawer(true);
       trapInspectorFocus(event);
     });

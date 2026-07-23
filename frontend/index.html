@@ -241,10 +241,13 @@
                 <div class="setting-field">
                   <label id="aiModelFieldLabel" for="aiModelInput">模型 ID</label>
                   <span class="model-input-row">
-                    <input id="aiModelInput" type="text" list="aiModelSuggestions" maxlength="180" autocomplete="off" spellcheck="false" placeholder="输入或选择模型 ID" aria-describedby="aiModelDiscoveryStatus">
-                    <button class="button button-secondary model-refresh-button" id="refreshAiModelsButton" type="button" aria-controls="aiModelSuggestions aiModelDiscoveryStatus">刷新可用模型</button>
+                    <span class="model-combobox" id="aiModelCombobox">
+                      <input id="aiModelInput" type="text" role="combobox" maxlength="180" autocomplete="off" spellcheck="false" placeholder="输入或选择模型 ID" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox" aria-controls="aiModelOptions" aria-describedby="aiModelDiscoveryStatus">
+                      <button class="model-picker-toggle" id="aiModelPickerButton" type="button" aria-label="显示全部可用模型" aria-expanded="false" aria-controls="aiModelOptions"><span aria-hidden="true">▾</span></button>
+                      <span class="model-options" id="aiModelOptions" role="listbox" aria-label="可用模型" hidden></span>
+                    </span>
+                    <button class="button button-secondary model-refresh-button" id="refreshAiModelsButton" type="button" aria-controls="aiModelOptions aiModelDiscoveryStatus">刷新可用模型</button>
                   </span>
-                  <datalist id="aiModelSuggestions"></datalist>
                   <small class="field-status" id="aiModelDiscoveryStatus" role="status" aria-live="polite" aria-atomic="true">可手动填写，也可读取服务商当前可用模型。</small>
                 </div>
                 <div class="setting-field setting-field-wide">
