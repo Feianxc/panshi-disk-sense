@@ -185,7 +185,7 @@ class DiskSenseApplication:
         if runtime_path.is_file():
             try:
                 runtime = read_json_object(runtime_path)
-                for key in ("provider", "base_url", "model", "timeout_seconds"):
+                for key in ("enabled", "provider", "base_url", "model", "timeout_seconds"):
                     if key in runtime:
                         merged[key] = runtime[key]
             except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
@@ -417,6 +417,8 @@ class DiskSenseApplication:
     def ai_update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("AI 设置必须是对象。")
+        if "enabled" in payload and not isinstance(payload.get("enabled"), bool):
+            raise ValueError("enabled 必须是布尔值。")
         api_key = payload.get("api_key")
         if api_key is not None and not isinstance(api_key, str):
             raise ValueError("API Key 必须是文本。")
@@ -428,7 +430,7 @@ class DiskSenseApplication:
 
         safe_payload = {
             key: payload[key]
-            for key in ("provider", "base_url", "model", "timeout_seconds")
+            for key in ("enabled", "provider", "base_url", "model", "timeout_seconds")
             if key in payload
         }
         with self._lock:
@@ -447,6 +449,7 @@ class DiskSenseApplication:
 
             runtime_settings = {
                 "schema_version": 1,
+                "enabled": bool(updated["enabled"]),
                 "provider": updated["provider"],
                 "base_url": updated["base_url"],
                 "model": updated["model"],
@@ -508,6 +511,7 @@ class DiskSenseApplication:
                 "child_markers": ["segments", "thumbs"],
             },
             force=True,
+            use_cache=False,
         )
         result["risk"] = "High"
         result["execution_eligible"] = False

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -75,6 +76,20 @@ class FrozenRuntimePathTests(unittest.TestCase):
 
             self.assertEqual(bundle.resolve(), result)
             self.assertFalse(target.exists())
+
+    def test_source_mode_honors_explicit_runtime_home(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = _write_bundle(root, "v1")
+            target = root / "shared-profile"
+
+            with mock.patch.dict(os.environ, {"DISK_SENSE_HOME": str(target)}):
+                result = prepare_runtime_project(bundle, frozen=False)
+
+            self.assertEqual(target.resolve(), result)
+            for name in ("knowledge_base.json", "settings.json", "user_labels.json"):
+                self.assertTrue((target / "data" / name).is_file())
+            self.assertTrue((target / "data" / "runtime").is_dir())
 
 
 class ConsoleOutputTests(unittest.TestCase):

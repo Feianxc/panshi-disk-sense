@@ -32,7 +32,7 @@
     view: "overview",
     pollTimer: null,
     serviceReady: false,
-    aiEnabled: sessionStorage.getItem("diskSense.aiEnabled") === "true",
+    aiEnabled: false,
     aiFormHydrated: false,
     aiConnectionPhase: "idle",
     aiConnectionError: "",
@@ -1645,7 +1645,7 @@
     toggle.checked = state.aiEnabled;
     $("#aiToggleText").textContent = state.aiEnabled ? "开启" : "关闭";
     $("#aiToggleDescription").textContent = state.aiEnabled
-      ? "本次会话只会最小化发送末级目录名和聚合特征；末级名称仍可能敏感。"
+      ? "已设为默认开启；只有逐项请求解释时才会最小化发送，末级名称仍可能敏感。"
       : "关闭时仅用本地规则，不向任何模型服务发送信息。";
 
     const status = aiStatus();
@@ -1835,6 +1835,7 @@
         response = {
           ai: {
             ...previous,
+            enabled: state.aiEnabled,
             provider: providerId,
             provider_label: provider?.label || providerId,
             base_url: baseUrl,
@@ -1848,6 +1849,7 @@
         response = await api("/api/ai/settings", {
           method: "POST",
           body: {
+            enabled: state.aiEnabled,
             provider: providerId,
             base_url: baseUrl,
             model,
@@ -1893,6 +1895,41 @@
     } finally {
       setAiFormBusy(false, testAfter);
       renderAiStatus();
+    }
+  }
+
+  async function setAiEnabledPreference(enabled) {
+    const previous = state.aiEnabled;
+    state.aiEnabled = Boolean(enabled);
+    renderAiStatus();
+    if (state.demo) {
+      updateAiConfigStatus({ ...aiStatus(), enabled: state.aiEnabled });
+      toast(state.aiEnabled ? "AI 大模型解释已设为默认开启。" : "AI 大模型解释已关闭。");
+      return true;
+    }
+    if (!state.serviceReady) {
+      state.aiEnabled = previous;
+      renderAiStatus();
+      showNotice("AI 开关没有保存", "盘识本地服务未连接，请重新打开工具后再试。", "error");
+      return false;
+    }
+    try {
+      const response = await api("/api/ai/settings", {
+        method: "POST",
+        body: { enabled: state.aiEnabled },
+      });
+      updateAiConfigStatus(response.ai || response.config?.ai || response);
+      state.aiEnabled = Boolean(aiStatus().enabled);
+      renderAiStatus();
+      toast(state.aiEnabled
+        ? "AI 大模型解释已设为默认开启；仍只在你逐项请求时发送。"
+        : "AI 大模型解释已关闭，继续使用本地规则。");
+      return true;
+    } catch (error) {
+      state.aiEnabled = previous;
+      renderAiStatus();
+      showNotice("AI 开关没有保存", `${errorMessage(error)} 本地分析仍可正常使用。`, "error");
+      return false;
     }
   }
 
@@ -1971,14 +2008,11 @@
       );
       showDialog({
         kicker: "隐私确认",
-        title: "开启本次会话的 AI 大模型解释",
+        title: "开启 AI 大模型解释",
         content,
         confirmLabel: "开启并继续",
-        onConfirm: () => {
-          state.aiEnabled = true;
-          sessionStorage.setItem("diskSense.aiEnabled", "true");
-          renderAiStatus();
-          requestAiExplanation(item);
+        onConfirm: async () => {
+          if (await setAiEnabledPreference(true)) requestAiExplanation(item);
         },
       });
       return;
@@ -2149,8 +2183,6 @@
     if (normalized.report) state.report = normalized.report;
     if (normalized.suggestions.length || payload?.suggestions) state.suggestions = normalized.suggestions;
     if (normalized.executions.length) state.executions = normalized.executions;
-    const reportDrives = reportDriveSummaries();
-    if (reportDrives.length) state.drives = reportDrives;
     renderAll();
   }
 
@@ -2226,7 +2258,7 @@
       evidence: [{ source: "AI 大模型 · 待确认", detail: "目录末级名称和聚合扩展名特征与离线资源包相近。" }],
       provider: "deepseek",
       provider_label: "DeepSeek",
-      model: "deepseek-chat",
+      model: "deepseek-v4-flash",
     };
   }
 
@@ -2239,11 +2271,11 @@
         provider: "deepseek",
         provider_label: "DeepSeek",
         base_url: "https://api.deepseek.com",
-        model: "deepseek-chat",
+        model: "deepseek-v4-flash",
         enabled: false,
         requires_api_key: true,
         providers: [
-          { id: "deepseek", label: "DeepSeek", region: "国内", default_base_url: "https://api.deepseek.com", default_model: "deepseek-chat", models: ["deepseek-chat", "deepseek-reasoner"], requires_api_key: true, model_placeholder: "输入模型 ID" },
+          { id: "deepseek", label: "DeepSeek", region: "国内", default_base_url: "https://api.deepseek.com", default_model: "deepseek-v4-flash", models: ["deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"], requires_api_key: true, model_placeholder: "输入模型 ID" },
           { id: "openai", label: "OpenAI", region: "国际", default_base_url: "https://api.openai.com/v1", default_model: "gpt-4.1-mini", models: ["gpt-4.1-mini", "gpt-4.1"], requires_api_key: true, model_placeholder: "输入模型 ID" },
           { id: "anthropic", label: "Anthropic · Claude", region: "国际", default_base_url: "https://api.anthropic.com/v1", default_model: "claude-sonnet-4-5", models: ["claude-sonnet-4-5", "claude-haiku-4-5"], requires_api_key: true, model_placeholder: "输入模型 ID" },
           { id: "ollama", label: "Ollama · 本机模型", region: "本地", default_base_url: "http://127.0.0.1:11434/v1", default_model: "qwen3:8b", models: ["qwen3:8b", "llama3.2:3b"], requires_api_key: false, model_placeholder: "输入本机模型 ID" },
@@ -2376,10 +2408,7 @@
       renderDirectories();
     });
     $("#aiToggle").addEventListener("change", (event) => {
-      state.aiEnabled = event.target.checked;
-      sessionStorage.setItem("diskSense.aiEnabled", String(state.aiEnabled));
-      renderAiStatus();
-      toast(state.aiEnabled ? "本次会话已允许 AI 大模型解释；仍需逐个确认发送。" : "AI 大模型解释已关闭，继续使用本地规则。" );
+      setAiEnabledPreference(event.target.checked);
     });
     $("#aiProviderSelect").addEventListener("change", applyProviderDefaults);
     $("#aiModelInput").addEventListener("input", markAiDraftChanged);
@@ -2436,7 +2465,10 @@
       api("/api/history"),
     ]);
 
-    if (configResult.status === "fulfilled") state.config = configResult.value || {};
+    if (configResult.status === "fulfilled") {
+      state.config = configResult.value || {};
+      state.aiEnabled = Boolean(aiStatus().enabled);
+    }
     if (drivesResult.status === "fulfilled") state.drives = normalizeDrives(drivesResult.value);
     if (reportResult.status === "fulfilled") applyReportPayload(reportResult.value);
     if (historyResult.status === "fulfilled") {

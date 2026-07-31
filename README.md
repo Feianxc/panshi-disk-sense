@@ -26,9 +26,9 @@
 
 在 GitHub 的 [Releases](https://github.com/Feianxc/panshi-disk-sense/releases) 下载：
 
-Release 页面会显示中文标签“盘识 v1.2.1 · Windows x64 单文件版”，对应下载文件：
+Release 页面会显示中文标签“盘识 v1.2.2 · Windows x64 单文件版”，对应下载文件：
 
-`Panshi-v1.2.1-windows-x64.exe`
+`Panshi-v1.2.2-windows-x64.exe`
 
 GitHub 会清理发布资产文件名中的非 ASCII 字符，因此公开下载名使用 `Panshi`；本地构建产物和中文项目目录仍使用“盘识”。
 
@@ -71,8 +71,8 @@ python -m pip install -r requirements-build.txt
 产物：
 
 ```text
-release\盘识-v1.2.1-windows-x64.exe
-release\盘识-v1.2.1-windows-x64.exe.sha256.txt
+release\盘识-v1.2.2-windows-x64.exe
+release\盘识-v1.2.2-windows-x64.exe.sha256.txt
 ```
 
 ## 它如何判断目录
@@ -98,7 +98,7 @@ AI 大模型解释默认关闭。若需使用，在“设置 → AI 大模型解
 2. 选择或直接填写模型 ID；
 3. 填写 API Key，点击“保存并测试”；
 4. 需要时手动点击“刷新可用模型”，或继续使用自定义模型 ID；
-5. 测试通过后，再开启本次会话的 AI 大模型解释。
+5. 测试通过后开启 AI 大模型解释；开关会作为本机偏好保存，模型仍只在你逐项请求解释时调用。
 
 内置 20 个连接入口（含自定义接口），覆盖 DeepSeek、通义千问、GLM、Kimi、豆包、文心、混元、MiniMax、OpenAI、Azure OpenAI v1、Claude、Gemini、Grok、Mistral、OpenRouter、Ollama 等。模型 ID 不是硬编码白名单，可以随服务商更新自行填写；其他 OpenAI 兼容服务可使用“自定义接口”。API 地址和隐私操作收在高级区域，普通使用不需要理解温度、Token 或协议细节。详见 [AI 模型兼容说明](docs/AI_MODEL_PROVIDERS.md)。
 

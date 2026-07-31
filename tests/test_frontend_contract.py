@@ -153,6 +153,18 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn("config.default_drives", self.js)
         self.assertIn("state.scanDrives.add(drives[0].drive)", self.js)
 
+    def test_historical_report_does_not_replace_live_drive_inventory(self) -> None:
+        apply_report = self.js.split("function applyReportPayload", 1)[1].split("async function loadLatestReport", 1)[0]
+        self.assertNotIn("state.drives = reportDrives", apply_report)
+        self.assertIn("...state.drives, ...reportDriveSummaries()", self.js)
+
+    def test_ai_enabled_preference_is_server_persisted(self) -> None:
+        self.assertIn("state.aiEnabled = Boolean(aiStatus().enabled)", self.js)
+        preference = self.js.split("async function setAiEnabledPreference", 1)[1].split("function confirmClearAiKey", 1)[0]
+        self.assertIn('api("/api/ai/settings"', preference)
+        self.assertIn("body: { enabled: state.aiEnabled }", preference)
+        self.assertNotIn('sessionStorage.setItem("diskSense.aiEnabled"', self.js)
+
     def test_preview_separates_release_and_quarantine_growth(self) -> None:
         self.assertIn("source_release_bytes", self.js)
         self.assertIn("quarantine_growth_bytes", self.js)

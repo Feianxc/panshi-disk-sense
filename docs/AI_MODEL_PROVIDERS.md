@@ -2,13 +2,13 @@
 
 盘识采用“服务商预设 + 模型 ID 自由输入 + 自定义兼容接口”，而不是把不断变化的模型名称写死。下拉框负责填入正确的接口和鉴权方式；模型 ID 始终可以手动修改。
 
-截至 2026-07-23，19 个非自定义预设的官方文档入口均已重新核对；加上自定义 OpenAI 兼容接口，共提供 20 个连接入口。具体模型权限仍以各账号控制台为准。
+截至 2026-07-23，19 个非自定义预设的官方文档入口均已重新核对；加上自定义 OpenAI 兼容接口，共提供 20 个连接入口。DeepSeek 的 `deepseek-v4-flash` 模型目录与文本调用于 2026-07-31 完成实测；具体模型权限仍以各账号控制台为准。
 
 ## 内置连接预设
 
 | 区域 | 服务商 | 接口方式 | 默认模型或填写方式 | 官方文档 |
 |---|---|---|---|---|
-| 国内 | DeepSeek | OpenAI Chat | `deepseek-chat` | [文档](https://api-docs.deepseek.com/) |
+| 国内 | DeepSeek | OpenAI Chat | `deepseek-v4-flash` | [文档](https://api-docs.deepseek.com/) |
 | 国内 | 阿里云百炼 / 通义千问 | OpenAI Chat | `qwen-plus` | [文档](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) |
 | 国内 | 智谱 AI / GLM | OpenAI Chat | `glm-4-flash` | [文档](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction) |
 | 国内 | 月之暗面 / Kimi | OpenAI Chat | `moonshot-v1-8k` | [文档](https://platform.kimi.com/docs/api/chat) |

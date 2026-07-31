@@ -67,7 +67,7 @@ def load_legacy_credentials(path: Path) -> dict[str, str]:
     return {
         "api_key": key_match.group(0),
         "base_url": openai_urls[0] if openai_urls else "https://api.deepseek.com",
-        "model": flash_models[0] if flash_models else (models[0] if models else "deepseek-chat"),
+        "model": flash_models[0] if flash_models else (models[0] if models else "deepseek-v4-flash"),
     }
 
 
@@ -770,21 +770,29 @@ class AIModelClient:
             raise ValueError("AI 大模型返回内容不是 JSON 对象。")
         return payload
 
-    def explain(self, path: str, stats: dict[str, Any] | None = None, force: bool = False) -> dict[str, Any]:
+    def explain(
+        self,
+        path: str,
+        stats: dict[str, Any] | None = None,
+        force: bool = False,
+        *,
+        use_cache: bool = True,
+    ) -> dict[str, Any]:
         if not force and not bool(self.settings.get("enabled", False)):
             raise AIConfigError("AI 大模型解释当前未启用。")
         api_key = self._load_api_key()
         sanitized = self.sanitize(path, stats)
         cache_key = self._cache_key(sanitized)
-        with self._lock:
-            cache = self._read_cache(api_key)
-            cached = dict(cache.get("items", {})).get(cache_key)
-        if cached:
-            result = self._validate_response(cached, api_key)
-            result["cache_hit"] = True
-            result["model"] = self.settings["model"]
-            result["provider"] = self.settings["provider"]
-            return result
+        if use_cache:
+            with self._lock:
+                cache = self._read_cache(api_key)
+                cached = dict(cache.get("items", {})).get(cache_key)
+            if cached:
+                result = self._validate_response(cached, api_key)
+                result["cache_hit"] = True
+                result["model"] = self.settings["model"]
+                result["provider"] = self.settings["provider"]
+                return result
 
         request = self._build_request(sanitized, api_key)
         response_payload = self._request_json(

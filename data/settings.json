@@ -19,7 +19,7 @@
     "provider": "deepseek",
     "credential_file": "",
     "base_url": "https://api.deepseek.com",
-    "model": "deepseek-chat",
+    "model": "deepseek-v4-flash",
     "privacy_mode": "basename-and-aggregate-only",
     "timeout_seconds": 30
   },

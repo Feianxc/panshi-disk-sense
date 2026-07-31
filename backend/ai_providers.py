@@ -96,8 +96,8 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         "国内",
         "openai_chat",
         "https://api.deepseek.com",
-        "deepseek-chat",
-        ("deepseek-chat", "deepseek-reasoner"),
+        "deepseek-v4-flash",
+        ("deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"),
         True,
         "https://api-docs.deepseek.com/",
         model_discovery="openai_models",
@@ -515,6 +515,10 @@ def normalize_ai_settings(raw: dict[str, Any], current: dict[str, Any] | None = 
     if not isinstance(raw, dict):
         raise AIProviderConfigError("AI 设置必须是对象。")
     current = dict(current or {})
+    if "enabled" in raw and not isinstance(raw.get("enabled"), bool):
+        raise AIProviderConfigError("enabled 必须是布尔值。")
+    if "enabled" not in raw and "enabled" in current and not isinstance(current.get("enabled"), bool):
+        raise AIProviderConfigError("enabled 必须是布尔值。")
     requested_provider = str(raw.get("provider", current.get("provider", "deepseek"))).strip().casefold()
     spec = provider_spec(requested_provider)
     provider_changed = requested_provider != str(current.get("provider", requested_provider)).casefold()

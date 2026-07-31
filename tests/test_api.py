@@ -79,6 +79,7 @@ class ApiTests(unittest.TestCase):
             "POST",
             "/api/ai/settings",
             {
+                "enabled": True,
                 "provider": "openai",
                 "base_url": "https://api.openai.com/v1",
                 "model": "gpt-4.1-mini",
@@ -92,6 +93,7 @@ class ApiTests(unittest.TestCase):
             "POST",
             "/api/ai/settings",
             {
+                "enabled": True,
                 "provider": "openai",
                 "base_url": "https://api.openai.com/v1",
                 "model": "gpt-4.1-mini",
@@ -104,6 +106,7 @@ class ApiTests(unittest.TestCase):
         raw_response = json.dumps(response, ensure_ascii=False)
         self.assertNotIn(key, raw_response)
         self.assertEqual("openai", response["ai"]["provider"])
+        self.assertIs(response["ai"]["enabled"], True)
         self.assertIs(response["ai"]["credential_configured"], True)
         self.assertIsInstance(response["ai"]["providers"], list)
 
@@ -112,6 +115,7 @@ class ApiTests(unittest.TestCase):
         runtime = json.loads(runtime_raw)
         self.assertNotIn(key, runtime_raw)
         self.assertNotIn("api_key", runtime)
+        self.assertIs(runtime["enabled"], True)
         self.assertEqual("gpt-4.1-mini", runtime["model"])
         credential_files = list((self.app.runtime_root / "credentials").glob("*.bin"))
         self.assertEqual(1, len(credential_files))
@@ -126,6 +130,35 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(200, status, cleared)
         self.assertIs(cleared["ai"]["credential_configured"], False)
         self.assertFalse(credential_files[0].exists())
+
+        status, invalid = self.request(
+            "POST",
+            "/api/ai/settings",
+            {"enabled": "false"},
+            token=config["csrf_token"],
+        )
+        self.assertEqual(400, status, invalid)
+        self.assertIn("布尔值", invalid["error"])
+
+    def test_ai_connection_test_bypasses_cached_explanations(self) -> None:
+        self.app.ai.explain = mock.Mock(
+            return_value={
+                "label": "虚构缓存",
+                "category": "缓存",
+                "owner": "未知",
+                "description": "测试",
+                "advice": "仅测试",
+                "confidence": 0.5,
+                "reason": "虚构样本",
+            }
+        )
+
+        response = self.app.ai_test(True)
+
+        self.assertIs(response["ok"], True)
+        self.app.ai.explain.assert_called_once()
+        self.assertIs(self.app.ai.explain.call_args.kwargs["force"], True)
+        self.assertIs(self.app.ai.explain.call_args.kwargs["use_cache"], False)
 
     def test_ai_models_route_is_manual_csrf_protected_and_parameterless(self) -> None:
         expected = {
@@ -264,8 +297,9 @@ class ApiTests(unittest.TestCase):
     def test_scan_job_and_report_array_contracts(self) -> None:
         _, config = self.request("GET", "/api/config")
         token = config["csrf_token"]
-        status, job = self.request("POST", "/api/scan", {"drives": ["T"]}, token=token)
+        status, job = self.request("POST", "/api/scan", {"drives": ["T:"]}, token=token)
         self.assertEqual(200, status)
+        self.assertEqual(["T"], job["selected_drives"])
         deadline = time.time() + 10
         while time.time() < deadline:
             status, job = self.request("GET", f"/api/jobs/{job['job_id']}")

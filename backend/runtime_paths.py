@@ -57,7 +57,8 @@ def prepare_runtime_project(
 
     bundle_root = (bundle or bundled_root()).resolve()
     is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
-    if not is_frozen:
+    runtime_override = os.environ.get("DISK_SENSE_HOME", "").strip()
+    if not is_frozen and not runtime_override:
         return bundle_root
 
     project_root = (target_root or default_runtime_root()).resolve()

@@ -11,6 +11,9 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $env:PYTHONUTF8 = '1'
+if (-not $env:DISK_SENSE_HOME) {
+    $env:DISK_SENSE_HOME = Join-Path $env:LOCALAPPDATA '盘识'
+}
 
 $projectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
 if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'backend/server.py') -PathType Leaf)) {
